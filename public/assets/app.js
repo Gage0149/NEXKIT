@@ -23,23 +23,36 @@ const state = {
 const esc = (v = "") => String(v ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-function toast(msg) {
+function toast(msg, ms = 2600) {
   const el = $("#toast");
   el.textContent = msg;
   el.classList.add("show");
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => el.classList.remove("show"), 2600);
+  toast._t = setTimeout(() => el.classList.remove("show"), ms);
 }
 
 async function api(path, options = {}) {
-  const res = await fetch("/api/" + path, {
-    credentials: "same-origin",
-    ...options,
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-  });
-  const data = await res.json().catch(() => ({ error: "服务器返回了无法识别的响应" }));
-  if (res.status === 401) { location.href = "/admin/login"; throw new Error(data.error || "请重新登录"); }
-  if (!res.ok) throw new Error(data.error || "请求失败");
+  let res;
+  try {
+    res = await fetch("/api/" + path, {
+      credentials: "same-origin",
+      ...options,
+      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    });
+  } catch {
+    throw new Error("网络请求失败，请检查网络后重试");
+  }
+  const text = await res.text().catch(() => "");
+  let data = null;
+  try { data = JSON.parse(text); } catch { /* non-JSON body handled below */ }
+  if (res.status === 401) {
+    location.href = "/admin/login";
+    throw new Error(data?.error || "请重新登录");
+  }
+  if (!data)
+    throw new Error(`服务器错误（HTTP ${res.status}），请查看 Worker 日志`);
+  if (!res.ok)
+    throw new Error(data.error || `请求失败（HTTP ${res.status}）`);
   return data;
 }
 function showApp() { $("#appView").classList.remove("hidden"); }
@@ -140,8 +153,16 @@ async function loadResources() {
     state.resources = (data.items || []).map(normalizeRecord);
     if (!archived) state.statsBase = state.resources;
     deriveOptions();
-    $("#syncState").textContent = "已连接 " + new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
-    $("#syncDot").style.background = "#24c987";
+    if (!archived && state.resources.length === 0) {
+      // Connected but empty almost always means the Feishu secrets point
+      // at the wrong/empty table — say so instead of silently showing 0.
+      $("#syncState").textContent = "飞书返回 0 条";
+      $("#syncDot").style.background = "#e8a13a";
+      toast("飞书返回 0 条资源，请检查 FEISHU_TABLE_ID / FEISHU_APP_TOKEN 是否指向正确表格（可在浏览器打开 /api/diagnostics 查看诊断）", 8000);
+    } else {
+      $("#syncState").textContent = "已连接 " + new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+      $("#syncDot").style.background = "#24c987";
+    }
     renderCategories();
     render();
   } catch (e) {
@@ -348,19 +369,28 @@ async function openShare(r) {
 }
 async function syncFeishu() {
   const btns = [$("#syncFeishuBtn"), $("#syncFeishuBtnTop")].filter(Boolean);
-  btns.forEach((b) => { b.disabled = true; });
-  toast("正在同步飞书资源到分享系统…");
+  const labels = btns.map((b) => b.textContent);
+  btns.forEach((b) => { b.disabled = true; b.textContent = "同步中…"; });
+  toast("正在同步飞书资源到分享系统，资源多时请稍候…", 15000);
   try {
     const d = await api("sync", { method: "POST", body: "{}" });
     const parts = [`共 ${d.total} 条`, `新增 ${d.created}`, `更新 ${d.updated}`];
     if (d.disabled) parts.push(`停用 ${d.disabled}`);
     if (d.skipped) parts.push(`跳过 ${d.skipped}`);
     if (d.vanished?.length) parts.push(`飞书已消失 ${d.vanished.length} 条（未删除）`);
-    toast("同步完成：" + parts.join("，"));
-    if (d.errors?.length) console.warn("同步提示", d.errors);
+    let msg = "同步完成：" + parts.join("，");
+    if (d.errors?.length) {
+      console.warn("同步提示", d.errors);
+      msg += `；提示 ${d.errors.length} 条：${String(d.errors[0]).slice(0, 120)}`;
+    }
+    if (d.total === 0)
+      msg += "。飞书返回 0 条，请检查 FEISHU_TABLE_ID / FEISHU_APP_TOKEN（打开 /api/diagnostics 查看诊断）";
+    toast(msg, 9000);
     await loadResources();
-  } catch (e) { toast(e.message); }
-  finally { btns.forEach((b) => { b.disabled = false; }); }
+  } catch (e) { toast(e.message, 9000); }
+  finally {
+    btns.forEach((b, i) => { b.disabled = false; b.textContent = labels[i]; });
+  }
 }
 
 /* ---------- 详情 ---------- */

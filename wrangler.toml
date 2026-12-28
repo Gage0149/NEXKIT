@@ -2,7 +2,9 @@
 # domain (and every distributed short link) stays the same.
 # IMPORTANT: replace the placeholder database_id below with the values from
 # your current Pan worker (Cloudflare → Worker → Settings → Bindings → DB),
-# or simply keep your existing wrangler.toml values for name/database.
+# Keep ONLY name/database_id from your old file: the [assets] section below
+# (binding ASSETS + run_worker_first) MUST be deployed, otherwise
+# /assets/app.js and /api/* return 404 and the admin is an empty shell.
 # Secrets are NOT stored here; set them in Cloudflare (see README).
 
 name = "nexkit-pan"

@@ -1,4 +1,28 @@
-# NEXKIT 合并版 v1.0 · 一个 Worker、一个后台、一次登录
+# NEXKIT 合并版 v1.1.0 · 一个 Worker、一个后台、一次登录
+
+## v1.1.0 变更（从 v1.0 升级只覆盖代码，不用再跑迁移）
+
+- **同步改批量写入**：全量同步不再逐条查库（几百条资源时旧版要几千次串行
+  D1 往返，容易超时并返回 HTML 错误页，前端提示“无法识别的响应”）。
+  现在先一次性读入 D1 状态、在内存里规划全部写入，再用 `DB.batch`
+  分批（100 条/批）执行；重复编号/重复 record_id 会警告并跳过，不会整批失败。
+- **新增诊断接口** `GET /api/diagnostics`（需登录）：只返回布尔/计数，
+  不含任何 Secret 值——飞书各配置是否已设置、飞书实际返回多少条、
+  有编号/名称/夸克/百度各多少条、归档字段是否存在、D1 资源数、
+  合并迁移列是否齐全。后台显示 0 条或同步失败时先打开它看。
+- **所有 `/api/*` 错误都返回 JSON**（含 Worker 顶层异常），前端报错会带
+  HTTP 状态码（如“服务器错误（HTTP 500），请查看 Worker 日志”）。
+- 资源列表为 0 条时明确提示检查 `FEISHU_TABLE_ID` / `FEISHU_APP_TOKEN`
+  是否指向正确表格；同步按钮有“同步中…”状态，完成后汇总新增/更新/
+  停用/跳过/提示条数。
+
+### 从 v1.0 升级到 v1.1.0
+
+1. 把本包文件覆盖到 Pan 仓库根目录（保持 `src/`、`public/` 层级），
+   **`wrangler.toml` 按下面第 3 步的要求确认 `[assets]` 段存在**，
+   只保留你原来的 `name` 和 `database_id`。
+2. 不需要执行任何新的 SQL（v1.0 的 `migration-merge.sql` 已足够）。
+3. 部署后按下面「部署后先验证这两件事」检查，再登录点「同步飞书资源」。
 
 把 **NEXKIT 资源管理**（飞书多维表格）和 **NEXKIT-Pan 分享页**（Worker + D1）
 合并成一个 Cloudflare Worker 项目。部署到**现有 Pan Worker** 上，域名不变，
@@ -38,9 +62,13 @@
 2. **执行合并迁移**：在同一个数据库的 Console 里粘贴执行 `migration-merge.sql` 全部内容。
    它只给 `resources` 表加同步字段和索引，不动已有资源、短链和统计。
    某句报 `duplicate column` 就跳过那句继续，不要整份重跑。
-3. **准备配置**：打开 `wrangler.toml`，把 `database_id` 占位符换成你现有 Pan Worker 的
-   数据库 ID（Worker → Settings → Bindings → DB 里能看到），`name` 保持现有 Worker 名。
-   也可以保留你原来的 `wrangler.toml`，只把本包的 `[assets]` 段和 `[vars]` 段合并进去。
+3. **准备配置（最容易出错的一步）**：`wrangler.toml` 里**必须**有本包的
+   `[assets]` 段（`directory = "./public"`、`binding = "ASSETS"` 和
+   `run_worker_first` 路由列表）和 `[vars]` 段；只能保留你原来的
+   `name` 和 `database_id`（把占位符换成现有 Pan Worker 的数据库 ID，
+   Worker → Settings → Bindings → DB 里能看到）。
+   ⚠️ 不要整份保留旧 Pan 的 `wrangler.toml`——旧文件没有 `[assets]`，
+   部署后 `/assets/app.js` 和 `/api/*` 会全部 404，后台就是个空壳。
 4. **设置 Secrets**（Worker → Settings → Variables and Secrets，加密类型）：
    - 已有不用动：`ADMIN_PASSWORD`（登录密码）、`VISITOR_SECRET`（统计用）
    - 新增（从原 NEXKIT Pages 项目里抄过来）：`FEISHU_APP_ID`、`FEISHU_APP_SECRET`、
@@ -49,15 +77,25 @@
      如果你的归档字段不叫这个名字，改成实际字段名。
    - 登录密码也兼容 `NEXKIT_PASSWORD`（没设 `ADMIN_PASSWORD` 时自动用它）；
      `SESSION_SECRET` 合并版不再需要。
-5. **上传代码**：把本包全部文件上传到 Pan 的 GitHub 仓库根目录（保持 `src/`、`public/` 层级），
+5. **上传代码**：把本包全部文件上传到 **Pan 的 GitHub 仓库**根目录（保持 `src/`、`public/` 层级），
    提交后等 Cloudflare 自动部署；或本地 `npx wrangler deploy`。
-   **注意：部署目标是现有 Pan Worker，不要新建 Worker，否则短链接域名会变。**
-6. **首次使用**：打开 `https://你的域名/admin` 登录（账号 admin + 原 Pan 密码）→
+   **注意：部署目标是现有 Pan Worker，不要新建 Worker，也不要传到 NEXKIT 的
+   Pages 仓库**，否则短链接域名会变、后台接口也对不上。
+   如果你用自定义域名，确认自定义域名和 workers.dev 指向的是同一个 Worker。
+6. **部署后先验证这两件事**（不用登录，在浏览器直接打开）：
+   - `https://你的域名/assets/app.js` 应返回 **200** 且内容是 JS 代码；
+   - `https://你的域名/api/me` 未登录时应返回 **JSON**（401，内容类似
+     `{"error":"未登录"}`）。
+   如果任何一个返回 **404 的 HTML 页面**，说明合并版代码/配置没有部署到
+   这个域名对应的 Worker（常见原因：`wrangler.toml` 缺 `[assets]` 段、
+   文件传错了仓库、自定义域名和 workers.dev 不是同一个部署）。
+   **先停下来修部署，不要继续查飞书配置。**
+7. **首次使用**：打开 `https://你的域名/admin` 登录（账号 admin + 原 Pan 密码）→
    点「同步飞书资源」→ 看到同步完成提示后，抽查：
    - 一条旧短链接还能打开、统计还在
    - 一条双盘资源的卡片点「分享链接」，通用链接是 `/r/编号`，渠道链接齐全
    - 新建一个测试资源 → 分享页能打开 → 归档 → 分享页变“暂时无法访问” → 恢复 → 正常
-7. 验证无误后，原 NEXKIT 的 Pages 站点可以停用（先保留几天当回滚）。
+8. 验证无误后，原 NEXKIT 的 Pages 站点可以停用（先保留几天当回滚）。
 
 全新安装（没有旧 Pan 数据库）：对空 D1 执行 `schema.sql`（不要再执行
 `migration-v31.sql` / `migration-merge.sql`），其余步骤相同。
@@ -77,6 +115,30 @@
 - **改加群/推广按钮**：「分享与统计 → 系统设置」，保存立即生效。
 - **在飞书里直接改了数据**：回后台点一次「同步飞书资源」。
 
+## 故障排查
+
+### 后台能打开但资源是 0 条 / 点同步报错
+
+1. 先做上面第 6 步的两项验证。`/assets/app.js` 或 `/api/me` 是 404 HTML
+   → 部署问题（wrangler.toml 缺 `[assets]`、传错仓库、域名指向别的部署），
+   修好部署再往下查。
+2. 登录后在浏览器打开 `https://你的域名/api/diagnostics`，对照看：
+   - `env` 里 `FEISHU_APP_ID` / `FEISHU_APP_SECRET` / `FEISHU_TABLE_ID`
+     和 `FEISHU_APP_TOKEN`（或 `FEISHU_WIKI_NODE_TOKEN`）是否都是 `true`；
+     有 `false` 就是 Secret 没加到这个 Worker 上。
+   - `feishu.total` 是飞书实际返回条数。`total: 0` 且无 error →
+     `FEISHU_TABLE_ID` / `FEISHU_APP_TOKEN` 指向了空表或错表；
+     `feishu.error` 有内容 → 按报错查飞书应用权限/凭证。
+   - `feishu.withCode/withTitle/withQuark/withBaidu` 明显少于 total →
+     表格字段名和代码预期不一致（字段名见诊断里的 `feishu.fields`）。
+   - `feishu.archiveFieldPresent: false` → `FEISHU_ARCHIVE_FIELD` 的值
+     和飞书表里的归档字段名对不上，归档过滤可能把资源全过滤掉。
+   - `d1.migrationMergeApplied: false` → `migration-merge.sql` 没在
+     这个 Worker 绑定的 D1 上执行（或执行到了别的数据库）。
+3. 同步仍失败：看提示里的 HTTP 状态码，再去 Cloudflare →
+   Workers → 你的 Worker → Logs 看最新报错；把 `/api/diagnostics`
+   的完整输出（不含任何 Secret 值，可放心转发）发给维护者。
+
 ## 本地测试
 
 ```bash
@@ -86,7 +148,10 @@ node --test     # 模拟 D1 + 模拟飞书的集成测试（不需要任何真�
 
 测试覆盖：统一登录拦截、旧短码/旧路径、双盘分享页、同步建资源+编号短码、
 归档停用、重复同步幂等、换链接保短码、渠道链接生成、公开封面代理、
-API 新建自动同步、迁移脚本在 v3.1.1 表结构上保留旧数据。
+API 新建自动同步、迁移脚本在 v3.1.1 表结构上保留旧数据；
+v1.1.0 新增：300 条批量同步（断言分批 batch 写入、无逐条往返）、
+重复编号/record_id 警告跳过、`/api/diagnostics` 形状与不泄漏 Secret、
+`/api/*` 异常返回 JSON。
 
 ## 已知限制
 
@@ -102,6 +167,7 @@ API 新建自动同步、迁移脚本在 v3.1.1 表结构上保留旧数据。
 
 - [ ] `/admin` 未登录跳登录页，登录一次后资源管理和分享与统计都能进
 - [ ] 旧短码、旧 `/s/` 路径、渠道短码抽查可打开，历史统计还在
+- [ ] 未登录打开 `/assets/app.js` 返回 200 JS，`/api/me` 返回 JSON 401（不是 404 HTML）
 - [ ] 点「同步飞书资源」完成，资源总数与飞书一致
 - [ ] 双盘资源分享页：夸克+百度两区块、提取码、封面、无免责声明字样
 - [ ] 卡片「分享链接」：通用链接 `/r/编号` 已复制，四个渠道链接可复制

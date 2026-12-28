@@ -83,6 +83,12 @@ export async function getRecord(env, recordId) {
   return d.record || null;
 }
 
+/** Field names of the configured table (diagnostics; names only, no values). */
+export async function fieldNames(env) {
+  const d = await feishuRequest(env, 'GET', `${await basePath(env)}/fields?page_size=100`);
+  return (d.items || []).map((f) => f.field_name).filter(Boolean);
+}
+
 export async function fieldOptions(env) {
   const d = await feishuRequest(env, 'GET', `${await basePath(env)}/fields?page_size=100`);
   const optionsOf = (name) => {
