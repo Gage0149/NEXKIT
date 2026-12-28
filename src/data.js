@@ -29,7 +29,14 @@ export function parse(raw){
  if(new Set(out.map(l=>l.p)).size!==out.length)throw Error('同一资源中每种网盘只能填写一条链接');
  return out.sort((a,b)=>providerOrder.indexOf(a.p)-providerOrder.indexOf(b.p));
 }
-export function target(l){return providers[l.platform][1]+l.share_id+(l.pwd?'?pwd='+encodeURIComponent(l.pwd):'')}
+/** Append extraction code as ?pwd= so the pan page auto-fills it.
+ *  Replaces any existing pwd/password param, keeps other query params. */
+export function withPwd(url,pwd){
+ if(!pwd)return url;
+ try{const u=new URL(url);u.searchParams.delete('password');u.searchParams.set('pwd',pwd);return u.href;}
+ catch{return url+(url.includes('?')?'&':'?')+'pwd='+encodeURIComponent(pwd);}
+}
+export function target(l){return withPwd(providers[l.platform][1]+l.share_id,l.pwd)}
 export async function settings(e){
  try{const rows=await query(e,'SELECT key,value FROM site_settings');return Object.fromEntries(rows.map(x=>[x.key,x.value]));}
  catch{return {};} // pre-migration / missing table: fall back to env vars in callers

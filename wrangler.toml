@@ -43,7 +43,7 @@ run_worker_first = [
 [[d1_databases]]
 binding = "DB"
 database_name = "nexkit-pan"
-database_id = "0512b033-59dc-4e10-bb8f-736bdfec36a2"
+database_id = "REPLACE_WITH_EXISTING_PAN_DATABASE_ID"
 
 # Optional login rate limiting (uncomment to enable):
 # [[ratelimits]]

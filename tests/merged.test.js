@@ -172,6 +172,12 @@ test('merged worker end-to-end (mock D1 + mock Feishu)', async (t) => {
   const restore = installFeishuMock();
   const { db, env } = makeEnv();
   try {
+    await t.test('root redirects straight to login when signed out', async () => {
+      const root = await call(env, '/');
+      assert.equal(root.status, 303);
+      assert.equal(root.headers.get('location'), '/admin/login');
+    });
+
     await t.test('admin and api require the unified login', async () => {
       const admin = await call(env, '/admin');
       assert.equal(admin.status, 303);
@@ -185,13 +191,28 @@ test('merged worker end-to-end (mock D1 + mock Feishu)', async (t) => {
     const cookie = await login(env);
     const auth = { Cookie: cookie, Origin: 'https://pan.example.com' };
 
+    await t.test('root redirects to admin when signed in', async () => {
+      const root = await call(env, '/', { headers: auth });
+      assert.equal(root.status, 303);
+      assert.equal(root.headers.get('location'), '/admin');
+    });
+
     await t.test('old Pan alias and legacy route still work, dual-pan page', async () => {
       const page = await call(env, '/r/oldalias');
       assert.equal(page.status, 200);
       const body = await page.text();
       assert.match(body, /夸克网盘/);
       assert.match(body, /百度网盘/);
-      assert.match(body, /提取码/);
+      assert.match(body, /<img class="panLogo" src="\/assets\/quark-logo\.png" alt="夸克网盘 logo"/);
+      assert.match(body, /<img class="panLogo" src="\/assets\/baidu-logo\.png" alt="百度网盘 logo"/);
+      assert.match(body, /max-width:600px/);
+      assert.match(body, /class="diskGrid"/);
+      assert.match(body, /grid-template-columns:1fr 1fr/);
+      assert.doesNotMatch(body, /提取码|codeCopy/);
+      // copy target carries ?pwd= so the pan page auto-fills the code
+      assert.match(body, /data-value="https:\/\/pan\.quark\.cn\/s\/oldquark\?pwd=1111"/);
+      assert.match(body, /src="\/assets\/logo\.png"/);
+      assert.match(body, /rel="icon" href="\/assets\/favicon\.png"/);
       assert.doesNotMatch(body, /第三方|非网盘官方/);
       const legacy = await call(env, '/s/oldquark');
       assert.equal(legacy.status, 200);
@@ -221,7 +242,9 @@ test('merged worker end-to-end (mock D1 + mock Feishu)', async (t) => {
       const body = await page.text();
       assert.match(body, /双盘测试资源/);
       assert.match(body, /\/cover\/VES-00015/);
-      assert.match(body, /qq11/);
+      assert.match(body, /pwd=qq11/);
+      assert.match(body, /pwd=bb22/);
+      assert.doesNotMatch(body, /提取码/);
 
       const archived = await call(env, '/r/VES-00016');
       assert.match(await archived.text(), /暂时无法访问/);

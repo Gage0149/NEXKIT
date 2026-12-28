@@ -50,7 +50,8 @@ export default {
         return new Response('User-agent: *\nDisallow: /admin\nDisallow: /r/\nDisallow: /api/\n',
           { headers: { ...headers, 'Content-Type': 'text/plain; charset=utf-8' } });
       if (path === '/favicon.ico')
-        return new Response(null, { status: 204, headers });
+        return new Response(null,
+          { status: 303, headers: { ...headers, Location: '/assets/favicon.png' } });
 
       if (path === '/admin/login') return await login(req, env, u);
       if (path === '/admin/logout') return await logout(req, env, u);

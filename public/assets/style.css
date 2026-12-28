@@ -58,3 +58,29 @@ button.chip-btn:hover{background:#e3e9ff;color:var(--blue)}
 .nav-link { text-decoration: none; display: flex; align-items: center; gap: 8px; }
 .top-actions a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 #shareDialog .detail-row a { word-break: break-all; }
+
+/* ===== v1.3 顶部菜单栏（替代左侧边栏） ===== */
+.app{display:block}
+.menubar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:20px;flex-wrap:wrap;background:#111b2d;color:#d8dfed;padding:10px clamp(14px,3vw,34px)}
+.menubar .brand{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:800;letter-spacing:1.4px;padding:0;flex:none}
+.brand-logo{width:36px;height:36px;border-radius:10px;display:block}
+.menu-nav{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.menu-actions{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-left:auto}
+.menubar .nav-item{width:auto;white-space:nowrap;padding:8px 12px;margin:0}
+.menubar .connection{padding:8px 6px}
+.menubar form{margin:0}
+.category-bar{display:flex;align-items:center;gap:10px;background:#fff;border-bottom:1px solid var(--line);padding:9px clamp(14px,3vw,34px)}
+.category-label{font-size:11px;font-weight:700;letter-spacing:1.2px;color:#8a94aa;flex:none}
+#categoryNav{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;padding:2px 0;-webkit-overflow-scrolling:touch}
+#categoryNav::-webkit-scrollbar{display:none}
+#categoryNav .nav-item{width:auto;flex:none;white-space:nowrap;background:#f0f3f8;color:#526078;border-radius:999px;padding:6px 13px;margin:0;font-size:12px}
+#categoryNav .nav-item:hover{background:#e3e9ff;color:var(--blue)}
+#categoryNav .nav-item.active{background:var(--blue);color:#fff}
+#categoryNav .nav-count{margin-left:6px;color:inherit;opacity:.75}
+@media(max-width:720px){
+  .menubar{gap:8px;padding:10px 12px}
+  .menu-nav{order:3;flex-basis:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .menu-actions{margin-left:0}
+  .menubar .connection span{display:none}
+  .category-bar{padding:8px 12px}
+}

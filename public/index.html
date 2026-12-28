@@ -5,22 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#101827">
   <title>NEXKIT · 资源管理</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/assets/favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
   <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
   <div id="appView" class="app hidden">
-    <aside class="sidebar">
-      <div class="brand"><span class="brand-mark small">N</span><span>NEXKIT</span></div>
-      <div class="side-label">WORKSPACE</div>
-      <nav class="side-nav" aria-label="工作区">
+    <header class="menubar">
+      <div class="brand"><img class="brand-logo" src="/assets/logo.png" alt="NEXKIT logo" width="36" height="36"><span>NEXKIT</span></div>
+      <nav class="menu-nav" aria-label="工作区">
         <button class="nav-item active" data-view="all"><span>▦</span> 全部资源 <span id="navTotal" class="nav-count">—</span></button>
         <button class="nav-item" data-view="recent"><span>◷</span> 最近更新</button>
         <button class="nav-item" data-view="archived"><span>▤</span> 已归档</button>
       </nav>
-      <div class="side-label">CATEGORIES</div>
-      <div id="categoryNav" aria-label="分类"></div>
-      <div class="sidebar-bottom">
+      <div class="menu-actions">
         <div class="connection"><i id="syncDot"></i><span>飞书数据源</span><b id="syncState">检查中</b></div>
         <button id="refreshBtn" class="nav-item"><span>↻</span> 刷新列表</button>
         <button id="syncFeishuBtn" class="nav-item"><span>⇅</span> 同步飞书资源</button>
@@ -28,7 +26,11 @@
         <a class="nav-item nav-link" href="/admin/pan?tab=settings"><span>⚙</span> 分享设置</a>
         <form method="post" action="/admin/logout"><button class="nav-item" type="submit"><span>⇥</span> 退出登录</button></form>
       </div>
-    </aside>
+    </header>
+    <div class="category-bar">
+      <span class="category-label">分类</span>
+      <div id="categoryNav" aria-label="分类"></div>
+    </div>
 
     <main class="main">
       <header class="topbar">

@@ -147,19 +147,12 @@ body {
 }
 
 .mark {
-  display: grid;
-  place-items: center;
-  width: 68px;
-  height: 68px;
+  display: block;
+  width: 76px;
+  height: 76px;
   margin: auto;
-  border-radius: 22px;
-  background: linear-gradient(
-    145deg,
-    #6492ff,
-    #305deb
-  );
-  color: white;
-  box-shadow: 0 10px 24px #305deb35;
+  border-radius: 20px;
+  box-shadow: 0 10px 24px rgba(48,93,235,.28);
 }
 
 .field {
@@ -293,22 +286,7 @@ body {
 <div class="login">
   <main>
     <div class="brand">
-      <div class="mark">
-        <svg
-          width="36"
-          height="36"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M6 18h12a4 4 0 0 0 0-8
-            6 6 0 0 0-11-2A5 5 0 0 0 6 18Z"/>
-          <path d="M12 11v9m-3-3 3 3 3-3"/>
-        </svg>
-      </div>
+      <img class="mark" src="/assets/logo.png" alt="NEXKIT logo" width="76" height="76">
 
       <h1>NEXKIT Pan</h1>
       <p>资源分享与管理平台</p>
@@ -434,6 +412,8 @@ window.addEventListener('pageshow', () => {
       <meta name="viewport"
         content="width=device-width,initial-scale=1">
       <meta name="robots" content="noindex,nofollow">
+      <link rel="icon" href="/assets/favicon.png" type="image/png">
+      <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
       <title>管理员登录 · NEXKIT Pan</title>
     </head>
     <body>${body}</body>

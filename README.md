@@ -1,4 +1,23 @@
-# NEXKIT 合并版 v1.2.0 · 一个 Worker、一个后台、一次登录
+# NEXKIT 合并版 v1.3.0 · 一个 Worker、一个后台、一次登录
+
+## v1.3.0 变更（从 v1.2 升级只覆盖代码，不用跑 SQL、不用改 Secret）
+
+- **站点 Logo 换成 NX 图标**：后台顶栏、登录页、分享页品牌行、
+  分享与统计页统一使用 `public/assets/logo.png`，浏览器标签页图标
+  （favicon / apple-touch-icon）同步更换。
+- **提取码自动填充**：分享页不再单独显示提取码和「复制提取码」按钮；
+  「打开 App」和「复制链接」都自带 `?pwd=提取码`，打开网盘页面自动填充。
+- **双盘左右并排**：两个及以上网盘时左右两列方形框并排显示
+  （手机上保持两列紧凑排版），不用下滑就能看到全部；单盘仍居中整行。
+- **后台改顶部菜单栏**：资源管理页去掉左侧边栏，改为顶部菜单栏
+  （Logo + 全部资源/最近更新/已归档 + 同步/分享/退出），分类改为
+  菜单栏下方横向滚动的标签行（带数量）；分享与统计页同样改顶部菜单栏。
+- 升级覆盖：`worker.js`、`src/common.js`、`src/data.js`、`src/public.js`、
+  `src/login.js`、`src/admin-pan.js`、`src/style.js`、`src/api.js`、
+  `public/index.html`、`public/assets/style.css`、`package.json`、`README.md`，
+  并新增 `public/assets/logo.png`、`public/assets/favicon.png`、
+  `public/assets/apple-touch-icon.png`；**`wrangler.toml` 不要覆盖**
+  （保留你已填的 `database_id`）。
 
 ## v1.2.0 变更（从 v1.1 升级只覆盖代码，不用跑 SQL、不用改 Secret）
 
