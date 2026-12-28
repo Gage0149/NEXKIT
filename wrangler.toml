@@ -21,9 +21,6 @@ FEISHU_ARCHIVE_FIELD = "NEXKIT状态"
 [assets]
 directory = "./public"
 binding = "ASSETS"
-[assets]
-directory = "./public"
-binding = "ASSETS"
 html_handling = "none"
 # Worker handles app/API/share routes; static files serve everything else.
 run_worker_first = [
