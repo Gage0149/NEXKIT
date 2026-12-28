@@ -296,7 +296,7 @@ function render() {
   $("#resourceGrid").innerHTML = shown.map((r) => `
     <article class="resource-card">
       <div class="cover" data-act="detail" data-id="${esc(r.id)}" role="button" title="查看详情">
-        ${r.cover ? `<img src="${esc(coverSrc(r.cover))}" alt="${esc(r.name)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : "◇"}
+        ${r.cover ? `<img src="${esc(coverSrc(r.cover))}" alt="${esc(r.name)}" width="800" height="600" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : "◇"}
       </div>
       <div class="card-body">
         <h3 class="card-title" data-act="detail" data-id="${esc(r.id)}">${esc(r.name || "未命名资源")}</h3>
@@ -346,15 +346,12 @@ function deliveryText(r) {
 const findRes = (id) => state.resources.find((r) => r.id === id) || state.statsBase.find((r) => r.id === id);
 
 /* ---------- 分享链接 / 同步飞书（合并版新增） ---------- */
+const shareCache = new Map();
 async function openShare(r) {
   if (!r.quark && !r.baidu) { toast("这个资源还没有网盘链接，先编辑补上链接再分享"); return; }
-  toast("正在生成分享链接…");
-  try {
-    const data = await api("share", {
-      method: "POST",
-      body: JSON.stringify({ record_id: r.id, code: r.resourceId }),
-    });
-    $("#shareTitle").textContent = (r.resourceId ? r.resourceId + " · " : "") + (r.name || "分享链接");
+  $("#shareTitle").textContent = (r.resourceId ? r.resourceId + " · " : "") + (r.name || "分享链接");
+  const dlg = $("#shareDialog");
+  const renderShare = (data) => {
     const row = (label, url) => url
       ? `<div class="detail-row"><span>${esc(label)}</span><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>
          <button class="mini-btn" data-share-copy="${esc(url)}">复制</button></div>` : "";
@@ -363,9 +360,24 @@ async function openShare(r) {
       row("通用链接", data.url) +
       Object.entries(data.channels || {}).map(([ch, url]) => row(ch, url)).join("") +
       (data.warning ? `<p class="form-note">${esc(data.warning)}</p>` : "");
-    $("#shareDialog").showModal();
+  };
+  // Open instantly; cached results render immediately on repeat clicks.
+  const cached = shareCache.get(r.id);
+  if (cached) renderShare(cached);
+  else $("#shareBody").innerHTML = `<p class="share-loading">正在生成分享链接…</p>`;
+  if (!dlg.open) dlg.showModal();
+  try {
+    const data = cached || await api("share", {
+      method: "POST",
+      body: JSON.stringify({ record_id: r.id, code: r.resourceId }),
+    });
+    shareCache.set(r.id, data);
+    renderShare(data);
     await copyText(data.url, "通用分享链接已复制");
-  } catch (e) { toast(e.message); }
+  } catch (e) {
+    $("#shareBody").innerHTML = `<p class="error">${esc(e.message)}</p>`;
+    toast(e.message);
+  }
 }
 async function syncFeishu() {
   const btns = [$("#syncFeishuBtn"), $("#syncFeishuBtnTop")].filter(Boolean);
@@ -507,7 +519,7 @@ async function saveResource(e) {
       await api("resources/" + encodeURIComponent(recordId) + "/cover", { method: "DELETE" });
     }
     $("#resourceDialog").close();
-    toast(syncWarning || "已成功同步到飞书，分享链接已更新");
+    toast(syncWarning || "已成功同步到飞书，分享链接已更新", syncWarning ? 9000 : undefined);
     await loadResources();
   } catch (err) {
     $("#formError").textContent = err.message;

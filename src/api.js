@@ -9,7 +9,7 @@ import { json, authorized, adminPassword } from './common.js';
 import { createSessionCookie, clearSessionCookie, equal } from './login.js';
 import {
   basePath, feishuRequest, listAllRecords, fieldOptions, fieldNames,
-  recordData, sanitizeFields, downloadCover, looksLikeImage, uploadCover,
+  recordData, sanitizeFields, coverResponse, looksLikeImage, uploadCover,
 } from './feishu.js';
 import { syncAll, syncOneByRecordId, ensureShare } from './sync.js';
 import { first, query } from './data.js';
@@ -29,7 +29,7 @@ const MERGE_COLUMNS = [
 async function diagnostics(env) {
   const out = {
     ok: true,
-    version: '1.3.0',
+    version: '1.4.0',
     env: {
       FEISHU_APP_ID: Boolean(env.FEISHU_APP_ID),
       FEISHU_APP_SECRET: Boolean(env.FEISHU_APP_SECRET),
@@ -112,7 +112,38 @@ function originAllowed(req) {
   return !origin || origin === new URL(req.url).origin;
 }
 
-export async function apiHandler(req, env, url) {
+
+/**
+ * Write a record to Feishu, surviving unknown multi-select tag options.
+ * Feishu rejects the whole write with MultiSelectFieldConvFail when 标签
+ * contains a value that is not an existing option of the multi-select
+ * field (new tags typed in the admin form). Retry once keeping only
+ * tags that exist as options, and report the dropped ones in Chinese
+ * so Carter knows to add the option in Feishu first.
+ */
+async function writeRecord(env, method, path, fields) {
+  try {
+    return { data: await feishuRequest(env, method, path, { fields }), warning: '' };
+  } catch (e) {
+    const tags = fields['标签'];
+    if (!/MultiSelectFieldConvFail/i.test(e.feishuCode || e.message || '') ||
+        !Array.isArray(tags) || !tags.length)
+      throw e;
+    let known = [];
+    try { known = (await fieldOptions(env)).tags || []; } catch { /* keep [] */ }
+    const keep = tags.filter((t) => known.includes(t));
+    const dropped = tags.filter((t) => !known.includes(t));
+    const retryFields = { ...fields, '标签': keep };
+    const data = await feishuRequest(env, method, path, { fields: retryFields });
+    const warning = dropped.length
+      ? `已保存，但标签「${dropped.join('、')}」不在飞书「标签」多选选项中，未能写入。` +
+        '请先在飞书表格的「标签」字段里添加这些选项，再编辑这条资源补上。'
+      : '已保存，但标签未能写入飞书（多选字段格式问题），请检查飞书「标签」字段设置。';
+    return { data, warning };
+  }
+}
+
+export async function apiHandler(req, env, url, ctx = null) {
   const path = url.pathname.replace(/^\/api\/?/, '');
   const method = req.method;
   if (!originAllowed(req) && method !== 'GET')
@@ -179,16 +210,10 @@ export async function apiHandler(req, env, url) {
     try {
       const extra = url.searchParams.get('extra') || '';
       if (extra.length > 4000) return json({ error: '附件权限参数过长' }, 400);
-      const upstream = await downloadCover(env, coverMatch[1], extra);
-      if (!upstream.ok)
-        return json({ error: `飞书封面读取失败（HTTP ${upstream.status}）` }, upstream.status);
-      const headers = new Headers();
-      headers.set('Content-Type', upstream.headers.get('Content-Type') || 'application/octet-stream');
-      headers.set('Cache-Control', 'private, max-age=86400');
-      headers.set('X-Content-Type-Options', 'nosniff');
-      const disposition = upstream.headers.get('Content-Disposition');
-      if (disposition) headers.set('Content-Disposition', disposition);
-      return new Response(upstream.body, { status: 200, headers });
+      const res = await coverResponse(env, coverMatch[1], extra, ctx);
+      if (!res.ok)
+        return json({ error: `飞书封面读取失败（HTTP ${res.status}）` }, res.status);
+      return res;
     } catch (e) {
       return json({ error: e.message || '封面读取失败' }, 502);
     }
@@ -214,10 +239,12 @@ export async function apiHandler(req, env, url) {
 
     if (path === 'resources' && method === 'POST') {
       const fields = sanitizeFields(await readJson(req), { requireCore: true });
-      const d = await feishuRequest(env, 'POST', `${await basePath(env)}/records`, { fields });
+      const { data: d, warning } = await writeRecord(
+        env, 'POST', `${await basePath(env)}/records`, fields);
       const record = d.record || null;
-      const sync_warning = record?.record_id
-        ? await syncOneByRecordId(env, record.record_id) : '';
+      const sync_warning = [warning, record?.record_id
+        ? await syncOneByRecordId(env, record.record_id) : '']
+        .filter(Boolean).join('；');
       return json({ record, ...(sync_warning ? { sync_warning } : {}) }, 201);
     }
 
@@ -270,9 +297,10 @@ export async function apiHandler(req, env, url) {
       const recordId = decodeURIComponent(match[1]);
       if (method === 'PUT') {
         const fields = sanitizeFields(await readJson(req));
-        const d = await feishuRequest(env, 'PUT',
-          `${await basePath(env)}/records/${encodeURIComponent(recordId)}`, { fields });
-        const sync_warning = await syncOneByRecordId(env, recordId);
+        const { data: d, warning } = await writeRecord(env, 'PUT',
+          `${await basePath(env)}/records/${encodeURIComponent(recordId)}`, fields);
+        const sync_warning = [warning, await syncOneByRecordId(env, recordId)]
+          .filter(Boolean).join('；');
         return json({ record: d.record || null,
           ...(sync_warning ? { sync_warning } : {}) });
       }

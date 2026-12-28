@@ -388,20 +388,74 @@ export async function syncOneByRecordId(env, recordId) {
 }
 
 /**
- * Ensure a resource is synced and has generic + channel short links.
- * Accepts { record_id } and/or { code } from the resource-manager UI.
+ * Ensure generic + channel aliases in as few D1 round trips as possible:
+ * one query for existing aliases, one taken-check for all candidates,
+ * one batch insert, one re-query. Idempotent: existing aliases are
+ * returned unchanged, so repeat clicks are stable.
+ */
+async function ensureAllAliases(env, row, warnings) {
+  const existing = await query(
+    env, 'SELECT alias, channel FROM resource_aliases WHERE resource_id=?', row.id);
+  const byChannel = new Map(existing.map((a) => [a.channel, a.alias]));
+  const wanted = ['', ...CHANNELS].filter((ch) => !byChannel.has(ch));
+  if (wanted.length) {
+    const candidates = new Map();
+    for (const ch of wanted) {
+      if (ch === '' && row.code && CODE_ALIAS.test(row.code))
+        candidates.set(ch, row.code);
+      else
+        candidates.set(ch, crypto.randomUUID().replaceAll('-', '').slice(0, 9));
+    }
+    const codes = [...candidates.values()];
+    const takenRows = await query(env,
+      `SELECT alias FROM resource_aliases WHERE alias IN (${codes.map(() => '?').join(',')})
+       UNION ALL SELECT alias FROM alias_history WHERE alias IN (${codes.map(() => '?').join(',')})
+       UNION ALL SELECT alias FROM aliases WHERE alias IN (${codes.map(() => '?').join(',')})`,
+      ...codes, ...codes, ...codes).catch(() => []);
+    const taken = new Set(takenRows.map((r) => r.alias));
+    const inserts = [];
+    for (const ch of wanted) {
+      let code = candidates.get(ch);
+      if (taken.has(code)) {
+        if (ch === '' && code === row.code)
+          warnings.push(`编号 ${row.code} 已被用作其他短码，已改用随机短码`);
+        do { code = crypto.randomUUID().replaceAll('-', '').slice(0, 9); }
+        while (taken.has(code));
+      }
+      taken.add(code);
+      inserts.push(env.DB.prepare(
+        `INSERT INTO resource_aliases(alias,resource_id,channel) VALUES(?,?,?)
+         ON CONFLICT(resource_id,channel) DO NOTHING`).bind(code, row.id, ch));
+    }
+    if (inserts.length) await env.DB.batch(inserts);
+    const after = await query(
+      env, 'SELECT alias, channel FROM resource_aliases WHERE resource_id=?', row.id);
+    for (const a of after) byChannel.set(a.channel, a.alias);
+  }
+  return byChannel;
+}
+
+/**
+ * Ensure a resource has generic + channel short links.
+ * Fast path (v1.4): if the resource is already synced in D1 (the normal
+ * case after 同步飞书资源), answer from D1 only — no Feishu round-trip.
+ * The old version re-fetched the record from Feishu and re-synced it on
+ * every click, then created channel aliases one sequential query at a
+ * time, which made the share modal feel slow. Feishu is only consulted
+ * when D1 has no row yet.
  */
 export async function ensureShare(env, origin, { record_id = '', code = '' } = {}) {
   let row = null;
-  if (record_id) {
+  if (record_id)
+    row = await first(env, 'SELECT * FROM resources WHERE feishu_record_id=?', record_id);
+  if (!row && code)
+    row = await first(env, "SELECT * FROM resources WHERE code=? AND code<>''", code);
+  if (!row && record_id) {
     const warning = await syncOneByRecordId(env, record_id);
     row = await first(env, 'SELECT * FROM resources WHERE feishu_record_id=?', record_id);
     if (!row && warning) throw new Error(warning);
   }
-  if (!row && code)
-    row = await first(env, "SELECT * FROM resources WHERE code=? AND code<>''", code);
   if (!row && code) {
-    // Not synced yet: find it in Feishu by code and sync just that one.
     const records = await listAllRecords(env);
     const match = records.find((r) => recordData(env, r).code === code);
     if (match) {
@@ -413,13 +467,13 @@ export async function ensureShare(env, origin, { record_id = '', code = '' } = {
   if (row.deleted_at) throw new Error('这个资源已删除，无法生成分享链接');
 
   const warnings = [];
-  const generic = await ensureGenericAlias(env, row.id, row.code, warnings);
+  const [byChannel, links] = await Promise.all([
+    ensureAllAliases(env, row, warnings),
+    getLinks(env, row.id, true),
+  ]);
+  const generic = byChannel.get('') || '';
   const channels = {};
-  for (const ch of CHANNELS) {
-    const a = await alias(env, row.id, ch);
-    channels[ch] = `${origin}/r/${a}`;
-  }
-  const links = await getLinks(env, row.id, true);
+  for (const ch of CHANNELS) channels[ch] = `${origin}/r/${byChannel.get(ch)}`;
   return {
     ok: true,
     id: row.id,

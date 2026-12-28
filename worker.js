@@ -17,26 +17,23 @@ import { first } from './src/data.js';
 import { admin } from './src/admin-pan.js';
 import { landing } from './src/public.js';
 import { apiHandler } from './src/api.js';
-import { downloadCover } from './src/feishu.js';
+import { coverResponse } from './src/feishu.js';
 
 const SHARE_ROUTE = /^\/(r|s|quark|baidu|uc|xunlei|123)\/[\w-]+$/;
 
-async function coverProxy(req, env, code) {
+async function coverProxy(req, env, code, ctx) {
   const row = await first(env,
     `SELECT code, cover_file_token, cover_extra FROM resources
      WHERE (code=? OR id=?) AND enabled=1 AND deleted_at IS NULL`,
     code, code);
   if (!row?.cover_file_token)
     return new Response('Not found', { status: 404, headers });
-  const upstream = await downloadCover(env, row.cover_file_token, row.cover_extra || '');
-  if (!upstream.ok)
+  // Edge-cached by file_token (changes when the cover changes).
+  const res = await coverResponse(
+    env, row.cover_file_token, row.cover_extra || '', ctx, { publicCache: true });
+  if (!res.ok)
     return new Response('Cover unavailable', { status: 502, headers });
-  const out = new Headers();
-  out.set('Content-Type', upstream.headers.get('Content-Type') || 'image/jpeg');
-  // file_token changes when the cover changes, so long caching is safe.
-  out.set('Cache-Control', 'public, max-age=86400');
-  out.set('X-Content-Type-Options', 'nosniff');
-  return new Response(upstream.body, { status: 200, headers: out });
+  return res;
 }
 
 export default {
@@ -56,11 +53,11 @@ export default {
       if (path === '/admin/login') return await login(req, env, u);
       if (path === '/admin/logout') return await logout(req, env, u);
 
-      if (path.startsWith('/api/')) return await apiHandler(req, env, u);
+      if (path.startsWith('/api/')) return await apiHandler(req, env, u, ctx);
 
       const cover = path.match(/^\/cover\/([\w-]+)$/);
       if (cover && (req.method === 'GET' || req.method === 'HEAD'))
-        return await coverProxy(req, env, decodeURIComponent(cover[1]));
+        return await coverProxy(req, env, decodeURIComponent(cover[1]), ctx);
 
       if (SHARE_ROUTE.test(path)) return await landing(req, env, ctx, u);
 

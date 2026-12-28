@@ -26,6 +26,26 @@ export async function feishuToken(env) {
   return tokenCache.value;
 }
 
+const FEISHU_ERROR_ZH = [
+  [/MultiSelectFieldConvFail/i, '标签里有飞书多选字段中不存在的选项'],
+  [/SingleSelectFieldConvFail/i, '单选字段里有飞书中不存在的选项'],
+  [/FieldConvFail|field.*convert/i, '有字段格式不符合飞书表格要求'],
+  [/permission|forbidden|no permission/i, '飞书应用没有这张表格的权限，请把应用加为表格协作者（可编辑）'],
+  [/not found|record.*not exist/i, '飞书里找不到这条记录，可能已被删除'],
+  [/rate limit|too many/i, '飞书接口请求太频繁，请稍后再试'],
+];
+
+/** Map raw Feishu errors to plain Chinese; raw code kept on err.feishuCode. */
+export function feishuError(msg, status) {
+  const raw = String(msg || '');
+  const hit = FEISHU_ERROR_ZH.find(([re]) => re.test(raw));
+  const err = new Error(hit ? hit[1] : (raw && !/^[A-Za-z]+$/.test(raw)
+    ? raw : `飞书接口请求失败${status ? `（HTTP ${status}）` : ''}，请稍后重试`));
+  err.feishuCode = raw;
+  err.feishuStatus = status || 0;
+  return err;
+}
+
 export async function feishuRequest(env, method, path, body) {
   const token = await feishuToken(env);
   const r = await fetch(`${FEISHU}${path}`, {
@@ -34,7 +54,7 @@ export async function feishuRequest(env, method, path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok || d.code !== 0) throw new Error(d.msg || `飞书接口请求失败（HTTP ${r.status}）`);
+  if (!r.ok || d.code !== 0) throw feishuError(d.msg, r.status);
   return d.data || {};
 }
 
@@ -246,4 +266,52 @@ export async function uploadCover(env, file) {
   const fileToken = data.data?.file_token;
   if (!fileToken) throw new Error('飞书上传成功响应中没有 file_token');
   return fileToken;
+}
+
+/**
+ * Cover image response with edge + browser caching.
+ * Why covers were slow: every view proxied the original attachment from
+ * Feishu (token check + download of the full-size image). The tenant
+ * token is already cached in module memory (feishuToken above); now the
+ * image bytes are cached in the Cloudflare Cache API keyed by file_token
+ * (token changes when the cover changes, so stale covers can't stick),
+ * and browsers/CDN get a day-long Cache-Control with
+ * stale-while-revalidate. First view still fetches from Feishu once.
+ */
+export async function coverResponse(env, fileToken, extra = '', ctx = null,
+                                    { publicCache = false } = {}) {
+  const cacheControl = publicCache
+    ? 'public, max-age=86400, stale-while-revalidate=604800, immutable'
+    : 'private, max-age=86400, stale-while-revalidate=604800';
+  const cache = globalThis.caches?.default || null;
+  const cacheKey = new Request(
+    `https://cover-cache.nexkit.internal/${encodeURIComponent(fileToken)}` +
+    (extra ? `?e=${encodeURIComponent(extra)}` : ''));
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey);
+      if (hit) {
+        const headers = new Headers(hit.headers);
+        headers.set('Cache-Control', cacheControl);
+        headers.set('X-Cover-Cache', 'HIT');
+        return new Response(hit.body, { status: 200, headers });
+      }
+    } catch { /* cache unavailable: fall through to Feishu */ }
+  }
+  const upstream = await downloadCover(env, fileToken, extra);
+  if (!upstream.ok) return upstream;
+  const headers = new Headers();
+  headers.set('Content-Type',
+    upstream.headers.get('Content-Type') || 'image/jpeg');
+  headers.set('Cache-Control', cacheControl);
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('ETag', `"${fileToken}"`);
+  headers.set('X-Cover-Cache', 'MISS');
+  const body = await upstream.arrayBuffer();
+  const res = new Response(body, { status: 200, headers });
+  if (cache) {
+    const put = cache.put(cacheKey, res.clone()).catch(() => {});
+    if (ctx?.waitUntil) ctx.waitUntil(put); else await put;
+  }
+  return res;
 }
