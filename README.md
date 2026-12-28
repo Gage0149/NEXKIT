@@ -1,4 +1,16 @@
-# NEXKIT 合并版 v1.1.0 · 一个 Worker、一个后台、一次登录
+# NEXKIT 合并版 v1.2.0 · 一个 Worker、一个后台、一次登录
+
+## v1.2.0 变更（从 v1.1 升级只覆盖代码，不用跑 SQL、不用改 Secret）
+
+- 打开站点根路径 `/` 直接跳转登录页（已登录则进后台），不再有中间页。
+- 分享页卡片加宽（桌面最大 600px、内边距更宽松，手机仍自适应），
+  夸克/百度网盘名称旁换成官方 logo 图片
+  （`public/assets/quark-logo.png`、`public/assets/baidu-logo.png`），
+  单盘/双盘页面一致。
+- 升级只需覆盖 `worker.js`、`src/public.js`、`src/api.js`、
+  `package.json`、`README.md` 并新增两个 logo 文件；
+  **`wrangler.toml` 不要覆盖**（保留你已填的 `database_id`，
+  确认 `[assets]` 段里有 `html_handling = "none"` 即可）。
 
 ## v1.1.0 变更（从 v1.0 升级只覆盖代码，不用再跑迁移）
 

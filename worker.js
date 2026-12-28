@@ -12,8 +12,8 @@
 // Everything else falls through to static assets.
 
 import { login, logout } from './src/login.js';
-import { html, json, authorized, headers, esc } from './src/common.js';
-import { first, settings } from './src/data.js';
+import { html, json, authorized, headers } from './src/common.js';
+import { first } from './src/data.js';
 import { admin } from './src/admin-pan.js';
 import { landing } from './src/public.js';
 import { apiHandler } from './src/api.js';
@@ -87,14 +87,10 @@ export default {
       }
 
       if (path === '/') {
-        if (await authorized(req, env))
-          return new Response(null,
-            { status: 303, headers: { ...headers, Location: '/admin' } });
-        const cfg = await settings(env).catch(() => ({}));
-        return html(
-          `<main><h1>${esc(cfg.brand || env.BRAND || 'NEXKIT')}</h1>` +
-          '<p>请使用已登记的分享链接。</p>' +
-          '<p><a class="btn" href="/admin/login">管理员登录</a></p></main>');
+        // Straight to login (or admin when signed in); no intermediate page.
+        const dest = await authorized(req, env) ? '/admin' : '/admin/login';
+        return new Response(null,
+          { status: 303, headers: { ...headers, Location: dest } });
       }
 
       // Static assets (app.js / style.css / favicon.svg / index.html ...)
