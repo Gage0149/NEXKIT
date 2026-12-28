@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#101827">
+  <title>NEXKIT · 资源管理</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+  <div id="appView" class="app hidden">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark small">N</span><span>NEXKIT</span></div>
+      <div class="side-label">WORKSPACE</div>
+      <nav class="side-nav" aria-label="工作区">
+        <button class="nav-item active" data-view="all"><span>▦</span> 全部资源 <span id="navTotal" class="nav-count">—</span></button>
+        <button class="nav-item" data-view="recent"><span>◷</span> 最近更新</button>
+        <button class="nav-item" data-view="archived"><span>▤</span> 已归档</button>
+      </nav>
+      <div class="side-label">CATEGORIES</div>
+      <div id="categoryNav" aria-label="分类"></div>
+      <div class="sidebar-bottom">
+        <div class="connection"><i id="syncDot"></i><span>飞书数据源</span><b id="syncState">检查中</b></div>
+        <button id="refreshBtn" class="nav-item"><span>↻</span> 刷新列表</button>
+        <button id="syncFeishuBtn" class="nav-item"><span>⇅</span> 同步飞书资源</button>
+        <a class="nav-item nav-link" href="/admin/pan"><span>🔗</span> 分享与统计</a>
+        <a class="nav-item nav-link" href="/admin/pan?tab=settings"><span>⚙</span> 分享设置</a>
+        <form method="post" action="/admin/logout"><button class="nav-item" type="submit"><span>⇥</span> 退出登录</button></form>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">PERSONAL RESOURCE LIBRARY</p>
+          <h1 id="pageTitle">全部资源</h1>
+        </div>
+        <div class="top-actions">
+          <div class="search-wrap"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索名称、标签、分类、状态…"></div>
+          <button id="syncFeishuBtnTop" class="btn ghost" type="button">⇅ 同步飞书资源</button>
+          <a class="btn ghost" href="/admin/pan">分享与统计</a>
+          <button id="addBtn" class="btn primary">＋ 新增资源</button>
+        </div>
+      </header>
+
+      <section class="stats" aria-label="待办统计">
+        <button type="button" class="stat-card" data-stat="all"><span>资源总数</span><strong id="statTotal">—</strong><small>点击查看全部</small></button>
+        <button type="button" class="stat-card" data-stat="xianyu-unpub"><span>🐟 闲鱼未发布</span><strong id="statXianyuUnpub">—</strong><small>点击只看这些</small></button>
+        <button type="button" class="stat-card" data-stat="no-link"><span>无网盘链接</span><strong id="statNoLink">—</strong><small>夸克和百度都没有</small></button>
+        <button type="button" class="stat-card" data-stat="incomplete"><span>待完善</span><strong id="statIncomplete">—</strong><small>缺封面或未分类</small></button>
+      </section>
+
+      <div class="toolbar">
+        <div class="view-tabs" role="tablist" aria-label="视图">
+          <button class="tab active" id="gridTab">▦ 画廊</button>
+          <button class="tab" id="listTab">☷ 表格</button>
+        </div>
+        <div class="filters">
+          <select id="platformFilter" aria-label="网盘筛选">
+            <option value="">全部网盘</option>
+            <option value="夸克">有夸克链接</option>
+            <option value="百度">有百度链接</option>
+            <option value="both">夸克+百度都有</option>
+            <option value="none">没有链接</option>
+          </select>
+          <select id="statusFilter" aria-label="状态筛选">
+            <option value="">全部状态</option>
+            <option value="xianyu-unpub">🐟 闲鱼未发布</option>
+            <option value="xhs-unpub">🍠 小红书未发布</option>
+            <option value="twitter-unpub">✖︎ Twitter 未发布</option>
+            <option value="link-issue">链接失效/待检查</option>
+            <option value="missing-cover">缺封面</option>
+            <option value="uncategorized">未分类</option>
+            <option value="incomplete">待完善（缺封面或未分类）</option>
+          </select>
+          <select id="sortSelect" aria-label="排序">
+            <option value="updated">最近更新</option>
+            <option value="name">名称排序</option>
+            <option value="resourceId">编号排序</option>
+          </select>
+          <span id="resultCount" class="muted small-text"></span>
+        </div>
+      </div>
+
+      <div id="loading" class="loading">正在读取飞书资源…</div>
+      <div id="emptyState" class="empty hidden"><div>⌕</div><h3>没有找到资源</h3><p>试试其他关键词、分类或状态筛选。</p></div>
+      <section id="resourceGrid" class="resource-grid"></section>
+      <section id="resourceTableWrap" class="table-wrap hidden">
+        <table><thead><tr><th>资源</th><th>分类</th><th>网盘</th><th>发布状态</th><th>更新时间</th><th>操作</th></tr></thead><tbody id="resourceTable"></tbody></table>
+      </section>
+      <div class="load-more-wrap"><button id="loadMoreBtn" class="btn ghost hidden" type="button">加载更多</button></div>
+    </main>
+  </div>
+
+  <dialog id="detailDialog" class="modal detail-modal">
+    <div class="modal-head">
+      <div><p class="eyebrow">RESOURCE DETAIL</p><h2 id="detailTitle">资源详情</h2></div>
+      <button type="button" class="icon-btn" id="closeDetail" aria-label="关闭">×</button>
+    </div>
+    <div id="detailBody"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn ghost" id="detailCopyDelivery">复制发货文案</button>
+      <button type="button" class="btn primary" id="detailEdit">编辑资源</button>
+    </div>
+  </dialog>
+
+  <dialog id="resourceDialog" class="modal">
+    <form id="resourceForm" method="dialog">
+      <div class="modal-head"><div><p class="eyebrow">RESOURCE RECORD</p><h2 id="dialogTitle">新增资源</h2></div><button type="button" class="icon-btn" id="closeDialog" aria-label="关闭">×</button></div>
+      <input type="hidden" id="recordId">
+      <div class="form-grid">
+        <label>资源编号 <em>*</em><input id="fieldResourceId" required maxlength="40" placeholder="例如 VES-00015"></label>
+        <label>资源分类（单选）<select id="fieldCategory"><option value="">未分类</option></select></label>
+        <label class="wide">资源名称 <em>*</em><input id="fieldName" required maxlength="200" placeholder="输入资源名称"></label>
+        <label class="wide">标签（多选，逗号分隔）<input id="fieldTags" list="tagOptions" maxlength="500" placeholder="例如：AI绘画, 提示词, 教程"><datalist id="tagOptions"></datalist></label>
+        <label class="wide">资源简介<textarea id="fieldDescription" maxlength="3000" rows="3" placeholder="简单介绍资源内容"></textarea></label>
+        <label class="wide">夸克网盘链接（超链接）<input id="fieldQuarkUrl" type="url" placeholder="https://pan.quark.cn/..."></label>
+        <label class="wide">百度网盘链接（超链接）<input id="fieldBaiduUrl" type="url" placeholder="https://pan.baidu.com/..."></label>
+        <label class="wide">网盘链接状态<input id="fieldLinkStatus" maxlength="200" placeholder="例如：夸克正常，百度待检查"></label>
+        <label class="wide">封面图片<input id="fieldCoverFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+        <div class="wide cover-preview-wrap hidden" id="coverPreviewWrap"><img id="coverPreview" alt="封面预览"><span id="coverPreviewHint" class="muted tiny"></span></div>
+        <label class="wide checkbox-label hidden" id="clearCoverWrap"><input id="fieldClearCover" type="checkbox"> 保存时清空现有封面</label>
+        <label>小红书发布状态<select id="fieldXhs"><option value="">未设置</option><option>🟢已发布</option><option>🟠未发布</option></select></label>
+        <label>闲鱼发布状态<select id="fieldXianyu"><option value="">未设置</option><option>🟢已发布</option><option>🟠未发布</option></select></label>
+        <label>Twitter 发布状态<select id="fieldTwitter"><option value="">未设置</option><option>🟢已发布</option><option>🟠未发布</option></select></label>
+      </div>
+      <p class="form-note">分类选项直接读取飞书单选字段；要新增分类，先在飞书里给「资源分类」加选项。标签按多选字段保存。封面单张不超过 20 MB，不选新图则保留原封面。</p>
+      <p id="formError" class="error"></p>
+      <div class="modal-actions"><button type="button" class="btn ghost" id="cancelDialog">取消</button><button type="submit" class="btn primary" id="saveBtn">保存并同步飞书</button></div>
+    </form>
+  </dialog>
+  <dialog id="shareDialog" class="modal">
+    <div class="modal-head">
+      <div><p class="eyebrow">SHARE LINK</p><h2 id="shareTitle">分享链接</h2></div>
+      <button type="button" class="icon-btn" id="closeShare" aria-label="关闭">×</button>
+    </div>
+    <div id="shareBody"></div>
+    <p class="form-note">发到不同平台用不同的渠道链接，就能看出哪个平台带来的人多。通用链接已自动复制。</p>
+    <div class="modal-actions"><button type="button" class="btn ghost" id="closeShare2">关闭</button></div>
+  </dialog>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="/assets/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,49 @@
+# NEXKIT merged edition — deploy onto the EXISTING NEXKIT-Pan worker so the
+# domain (and every distributed short link) stays the same.
+# IMPORTANT: replace the placeholder database_id below with the values from
+# your current Pan worker (Cloudflare → Worker → Settings → Bindings → DB),
+# or simply keep your existing wrangler.toml values for name/database.
+# Secrets are NOT stored here; set them in Cloudflare (see README).
+
+name = "nexkit-pan"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+BRAND = "NEXKIT"
+GROUP_URL = ""
+PROMO_URL = ""
+# Archive field name in the Feishu table (recommended, enables 归档/恢复).
+FEISHU_ARCHIVE_FIELD = "NEXKIT状态"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+# Worker handles app/API/share routes; static files serve everything else.
+run_worker_first = [
+  "/",
+  "/admin",
+  "/admin/*",
+  "/api/*",
+  "/r/*",
+  "/s/*",
+  "/quark/*",
+  "/baidu/*",
+  "/uc/*",
+  "/xunlei/*",
+  "/123/*",
+  "/cover/*",
+  "/robots.txt",
+  "/favicon.ico",
+]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nexkit-pan"
+database_id = "REPLACE_WITH_EXISTING_PAN_DATABASE_ID"
+
+# Optional login rate limiting (uncomment to enable):
+# [[ratelimits]]
+# name = "LOGIN_LIMITER"
+# namespace_id = "1001"
+# simple = { limit = 5, period = 60 }

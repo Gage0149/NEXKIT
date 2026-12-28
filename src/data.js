@@ -1,0 +1,126 @@
+import {providers,valid,hash,safeURL} from './common.js';
+
+export const query=async(e,s,...a)=>(await e.DB.prepare(s).bind(...a).all()).results;
+export const first=(e,s,...a)=>e.DB.prepare(s).bind(...a).first();
+export const run=(e,s,...a)=>e.DB.prepare(s).bind(...a).run();
+const providerOrder=['quark','baidu','uc','xunlei','123'];
+const urlPattern=/https?:\/\/[^\s，。；、|<>"'）】]+/gi;
+
+/** Recognizes web links and text codes e.g. 提取码：1234, including two links in one note. */
+export function parse(raw){
+ const s=String(raw||''),matches=[...s.matchAll(urlPattern)];
+ if(!matches.length)throw Error('没有识别到链接，请粘贴完整的夸克或百度分享链接');
+ const out=[];
+ for(let i=0;i<matches.length;i++){
+  const m=matches[i],urlText=m[0].replace(/[.,;!?，。；！？)）\]】]+$/g,'');
+  let u;try{u=new URL(urlText)}catch{throw Error('链接格式不正确，请检查是否粘贴完整')}
+  let l=null;
+  for(const [p,v] of Object.entries(providers)){
+   const base=new URL(v[1]);
+   if(u.hostname!==base.hostname||!u.pathname.startsWith(base.pathname))continue;
+   const id=u.pathname.slice(base.pathname.length).replace(/\/$/,'');
+   if(valid(p,id)){l={p,id,pwd:''};break}
+  }
+  if(!l)throw Error('暂不支持这个网盘链接，请检查网盘网址');
+  const tail=s.slice(m.index+m[0].length,matches[i+1]?.index??s.length);
+  l.pwd=(u.searchParams.get('pwd')||u.searchParams.get('password')||tail.match(/(?:提取码|访问码|密码|分享码)\s*[:：]?\s*([\w-]{2,20})/i)?.[1]||tail.match(/^\s*\|\s*([\w-]{2,20})\s*(?:\||$)/)?.[1]||'').slice(0,30);
+  out.push(l);
+ }
+ if(new Set(out.map(l=>l.p)).size!==out.length)throw Error('同一资源中每种网盘只能填写一条链接');
+ return out.sort((a,b)=>providerOrder.indexOf(a.p)-providerOrder.indexOf(b.p));
+}
+export function target(l){return providers[l.platform][1]+l.share_id+(l.pwd?'?pwd='+encodeURIComponent(l.pwd):'')}
+export async function settings(e){
+ try{const rows=await query(e,'SELECT key,value FROM site_settings');return Object.fromEntries(rows.map(x=>[x.key,x.value]));}
+ catch{return {};} // pre-migration / missing table: fall back to env vars in callers
+}
+export const CHANNELS=['小红书','闲鱼','X','微信'];
+export async function genericAlias(e,id){
+ const row=await first(e,"SELECT alias FROM resource_aliases WHERE resource_id=? AND channel=''",id);
+ return row?.alias||'';
+}
+export async function getResource(e,id){return first(e,'SELECT * FROM resources WHERE id=? AND deleted_at IS NULL',id)}
+export async function getLinks(e,id,enabledOnly=false){return query(e,'SELECT * FROM resource_links WHERE resource_id=?'+(enabledOnly?' AND enabled=1':'')+' ORDER BY CASE platform WHEN \'quark\' THEN 0 WHEN \'baidu\' THEN 1 ELSE 2 END,platform',id)}
+export async function getAliases(e,id){return query(e,'SELECT alias,channel FROM resource_aliases WHERE resource_id=? ORDER BY channel',id)}
+export async function aliasTaken(e,code){return Boolean(await first(e,`SELECT alias FROM resource_aliases WHERE alias=? UNION ALL SELECT alias FROM alias_history WHERE alias=? UNION ALL SELECT alias FROM aliases WHERE alias=? LIMIT 1`,code,code,code));}
+export async function alias(e,id,channel='',custom=''){
+ const old=await first(e,'SELECT alias FROM resource_aliases WHERE resource_id=? AND channel=?',id,channel);
+ if(old)return old.alias;
+ for(let i=0;i<12;i++){
+  const code=custom||crypto.randomUUID().replaceAll('-','').slice(0,9);
+  if(!/^[\w-]{3,64}$/.test(code))throw Error('短码只能用英文字母、数字、下划线或横线，长度3至64位');
+  if(await aliasTaken(e,code)){if(custom)throw Error('这个短码已被使用，请换一个');continue}
+  try{await run(e,'INSERT INTO resource_aliases(alias,resource_id,channel) VALUES(?,?,?) ON CONFLICT(resource_id,channel) DO NOTHING',code,id,channel);return (await first(e,'SELECT alias FROM resource_aliases WHERE resource_id=? AND channel=?',id,channel)).alias}catch(error){if(custom)throw Error('短码已被占用，请更换');}
+ }
+ throw Error('暂时无法生成短码，请重试');
+}
+/** Replaces channel alias while preserving the previous published path. */
+export async function rotateAlias(e,id,channel){
+ if(!channel)throw Error('通用短码不能重新生成');
+ const old=await first(e,'SELECT alias FROM resource_aliases WHERE resource_id=? AND channel=?',id,channel);
+ if(!old)return alias(e,id,channel);
+ let next='';for(let i=0;i<15;i++){next=crypto.randomUUID().replaceAll('-','').slice(0,10);if(!await aliasTaken(e,next))break;next=''}
+ if(!next)throw Error('生成短码失败，请重试');
+ await e.DB.batch([
+  e.DB.prepare('INSERT OR IGNORE INTO alias_history(alias,resource_id,channel) VALUES(?,?,?)').bind(old.alias,id,channel),
+  e.DB.prepare('UPDATE resource_aliases SET alias=? WHERE resource_id=? AND channel=?').bind(next,id,channel)
+ ]);
+ return next;
+}
+export async function create(e,raw,title,custom=''){
+ title=String(title||'').trim();if(!title)throw Error('请填写资源名称');
+ const links=parse(raw),ids=new Set();
+ for(const l of links){const existing=await first(e,'SELECT resource_id FROM resource_links WHERE platform=? AND share_id=?',l.p,l.id);if(existing)ids.add(existing.resource_id)}
+ if(ids.size>1)throw Error('这些链接属于不同的已有资源，请分别编辑');
+ const foundId=[...ids][0];
+ if(foundId){
+  const r=await getResource(e,foundId);if(!r)throw Error('该链接已关联已删除的资源，请联系管理员处理');
+  const current=await getLinks(e,foundId);const add=[];
+  for(const l of links){
+   const same=current.find(x=>x.platform===l.p);
+   if(same&&same.share_id!==l.id)throw Error('这个网盘与已有资源的链接不同，请到“编辑资源”中替换');
+   if(!same){
+    add.push(e.DB.prepare('INSERT INTO resource_links(resource_id,platform,share_id,pwd,enabled) VALUES(?,?,?,?,1)').bind(foundId,l.p,l.id,l.pwd));
+    add.push(e.DB.prepare('INSERT OR IGNORE INTO legacy_routes(platform,share_id,resource_id) VALUES(?,?,?)').bind(l.p,l.id,foundId));
+   }
+  }
+  if(add.length)await e.DB.batch(add);
+  const a=await alias(e,foundId);return {id:foundId,alias:a,existing:true};
+ }
+ if(custom){if(!/^[\w-]{3,64}$/.test(custom))throw Error('短码格式错误');if(await aliasTaken(e,custom))throw Error('短码已被使用，请换一个');}
+ const id=crypto.randomUUID(),code=custom||crypto.randomUUID().replaceAll('-','').slice(0,10);
+ if(await aliasTaken(e,code))return create(e,raw,title,custom);
+ const statements=[e.DB.prepare('INSERT INTO resources(id,title,cover,enabled,created_at) VALUES(?,?,\'\',1,CURRENT_TIMESTAMP)').bind(id,title)];
+ for(const l of links){statements.push(e.DB.prepare('INSERT INTO resource_links(resource_id,platform,share_id,pwd,enabled) VALUES(?,?,?,?,1)').bind(id,l.p,l.id,l.pwd));statements.push(e.DB.prepare('INSERT OR IGNORE INTO legacy_routes(platform,share_id,resource_id) VALUES(?,?,?)').bind(l.p,l.id,id));}
+ statements.push(e.DB.prepare('INSERT INTO resource_aliases(alias,resource_id,channel) VALUES(?,?,\'\')').bind(code,id));
+ await e.DB.batch(statements);
+ return {id,alias:code,existing:false};
+}
+/** Edit in place; old /s/ and /baidu/ mappings remain active when a netdisk link is replaced. */
+export async function updateResource(e,id,form){
+ const r=await getResource(e,id);if(!r)throw Error('资源不存在');
+ const title=String(form.get('title')||'').trim(),cover=String(form.get('cover')||'').trim();
+ if(!title)throw Error('请填写资源名称');if(cover&&!safeURL(cover))throw Error('封面图只能使用 HTTPS 地址');
+ const enabled=form.get('enabled')==='1'?1:0;
+ const statements=[e.DB.prepare('UPDATE resources SET title=?,cover=?,enabled=? WHERE id=?').bind(title,cover,enabled,id)];
+ for(const p of ['quark','baidu']){
+  const raw=String(form.get(p+'_url')||'').trim();const current=await first(e,'SELECT * FROM resource_links WHERE resource_id=? AND platform=?',id,p);
+  if(!raw){if(current){statements.push(e.DB.prepare('UPDATE resource_links SET enabled=0 WHERE resource_id=? AND platform=?').bind(id,p));}continue;}
+  const parsed=parse(raw);if(parsed.length!==1||parsed[0].p!==p)throw Error((p==='quark'?'夸克':'百度')+'链接格式不正确');
+  const l=parsed[0];l.pwd=String(form.get(p+'_pwd')??l.pwd).trim()||l.pwd;
+  const belongs=await first(e,'SELECT resource_id FROM resource_links WHERE platform=? AND share_id=?',p,l.id);
+  if(belongs&&belongs.resource_id!==id)throw Error('该网盘链接已绑定到另一条资源');
+  const active=form.get(p+'_enabled')==='1'?1:0;
+  statements.push(e.DB.prepare(`INSERT INTO resource_links(resource_id,platform,share_id,pwd,enabled) VALUES(?,?,?,?,?) ON CONFLICT(resource_id,platform) DO UPDATE SET share_id=excluded.share_id,pwd=excluded.pwd,enabled=excluded.enabled`).bind(id,p,l.id,l.pwd,active));
+  statements.push(e.DB.prepare('INSERT OR IGNORE INTO legacy_routes(platform,share_id,resource_id) VALUES(?,?,?)').bind(p,l.id,id));
+ }
+ await e.DB.batch(statements);
+}
+export async function softDelete(e,id){await run(e,'UPDATE resources SET deleted_at=CURRENT_TIMESTAMP,enabled=0 WHERE id=? AND deleted_at IS NULL',id)}
+export async function record(req,e,id,platform,kind,channel){
+ if(!e.VISITOR_SECRET)return;
+ const ua=req.headers.get('User-Agent')||'',day=new Date(Date.now()+28800000).toISOString().slice(0,10);
+ const visitor=await hash(e.VISITOR_SECRET+'|'+day+'|'+(req.headers.get('CF-Connecting-IP')||'')+'|'+ua);
+ let source='直接/未知';try{source=new URL(req.headers.get('Referer')).hostname}catch{}
+ await run(e,`INSERT INTO events_v3(resource_id,platform,kind,channel,visitor,source,device,country) VALUES(?,?,?,?,?,?,?,?)`,id,platform||'',kind,channel||'',visitor,source,/Mobile|Android|iPhone/i.test(ua)?'移动端':'桌面端',req.cf?.country||'未知');
+}

@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS resources (id TEXT PRIMARY KEY,title TEXT NOT NULL,cover TEXT DEFAULT '',enabled INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS resource_links (resource_id TEXT NOT NULL,platform TEXT NOT NULL,share_id TEXT NOT NULL,pwd TEXT DEFAULT '',enabled INTEGER DEFAULT 1,PRIMARY KEY(resource_id,platform),UNIQUE(platform,share_id));
+CREATE TABLE IF NOT EXISTS resource_aliases (alias TEXT PRIMARY KEY,resource_id TEXT NOT NULL,channel TEXT NOT NULL DEFAULT '',UNIQUE(resource_id,channel));
+CREATE TABLE IF NOT EXISTS legacy_routes (platform TEXT,share_id TEXT,resource_id TEXT NOT NULL,PRIMARY KEY(platform,share_id));
+CREATE TABLE IF NOT EXISTS events_v3 (id INTEGER PRIMARY KEY,resource_id TEXT NOT NULL,platform TEXT,kind TEXT NOT NULL,channel TEXT,visitor TEXT,source TEXT,device TEXT,country TEXT,created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS ev3_date ON events_v3(created,resource_id,kind);
+CREATE INDEX IF NOT EXISTS ev3_resource ON events_v3(resource_id,kind);
+INSERT OR IGNORE INTO resources(id,title,enabled) SELECT platform||':'||share_id,COALESCE(NULLIF(title,''),share_id),enabled FROM links;
+INSERT OR IGNORE INTO resource_links(resource_id,platform,share_id,pwd,enabled) SELECT platform||':'||share_id,platform,share_id,COALESCE(pwd,''),1 FROM links;
+INSERT OR IGNORE INTO legacy_routes SELECT platform,share_id,platform||':'||share_id FROM links;
+INSERT OR IGNORE INTO resource_aliases(alias,resource_id,channel) SELECT min(alias),platform||':'||share_id,'' FROM aliases GROUP BY platform,share_id;
