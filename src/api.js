@@ -14,6 +14,7 @@ import {
 import { syncAll, syncOneByRecordId, ensureShare } from './sync.js';
 import { first, query, migrateRandomPrimaries } from './data.js';
 import { panApi } from './pan-api.js';
+import { usageApi } from './usage.js';
 
 const MERGE_COLUMNS = [
   'code', 'feishu_record_id', 'category', 'tags', 'description',
@@ -30,7 +31,7 @@ const MERGE_COLUMNS = [
 async function diagnostics(env) {
   const out = {
     ok: true,
-    version: '1.8.0',
+    version: '1.9.0',
     env: {
       FEISHU_APP_ID: Boolean(env.FEISHU_APP_ID),
       FEISHU_APP_SECRET: Boolean(env.FEISHU_APP_SECRET),
@@ -41,6 +42,8 @@ async function diagnostics(env) {
       ADMIN_PASSWORD: Boolean(env.ADMIN_PASSWORD),
       NEXKIT_PASSWORD: Boolean(env.NEXKIT_PASSWORD),
       VISITOR_SECRET: Boolean(env.VISITOR_SECRET),
+      CF_API_TOKEN: Boolean(env.CF_API_TOKEN),
+      CF_ACCOUNT_ID: Boolean(env.CF_ACCOUNT_ID),
     },
     archiveField: env.FEISHU_ARCHIVE_FIELD || '',
     feishu: {},
@@ -204,6 +207,10 @@ export async function apiHandler(req, env, url, ctx = null) {
       return json({ error: e.message || '生成分享链接失败' }, 502);
     }
   }
+
+  /* ----- Cloudflare free-tier usage dashboard ----- */
+  if (path === 'usage' && method === 'GET')
+    return usageApi(req, env, url);
 
   /* ----- single-page admin: share/stats/settings JSON API ----- */
   if (path === 'pan' || path.startsWith('pan/'))

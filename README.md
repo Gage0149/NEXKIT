@@ -1,4 +1,38 @@
-# NEXKIT 合并版 v1.8.0 · 一个 Worker、一个后台、一个页面
+# NEXKIT 合并版 v1.9.0 · 一个 Worker、一个后台、一个页面
+
+## v1.9.0 变更（从 v1.8 升级覆盖代码 + 新增 2 个 Secret，不用跑 SQL）
+
+- **后台新增「免费额度」标签**（顶栏第 4 个，`#usage`）：一页看清
+  Cloudflare 免费版用量占比——你所有网站共用一份额度。今日额度
+  （Workers 请求、D1 读/写行数、KV 读/写/删/列表，UTC 0 点重置=
+  北京时间早上 8 点，页面显示距重置还剩多久）和本月额度（R2 图床
+  存储、A/B 类操作、D1 存储）都是进度条：已用/免费限额+百分比，
+  绿色正常、70% 以上黄色、90% 以上红色。还有今日每个 Worker 的
+  请求排行（看哪个站最吃额度）、近 30 天请求趋势、每个 R2 存储桶
+  的占用和操作次数。数据 5 分钟缓存，刷新按钮最快 1 分钟一次。
+- **超量后果不同，页面有提醒**：R2 超量会**开始扣费**；Workers /
+  D1 / KV 超量是**报错停服**到重置，不扣费。图床存储最值得盯。
+- **需要新增 2 个 Secret 才能用**（没加时标签页会显示中文步骤）：
+  1. Cloudflare 后台右上角头像 → My Profile → API Tokens →
+     Create Token → Create Custom Token，权限加
+     **Account · Account Analytics · Read**（想看 D1 存储再加
+     **Account · D1 · Read**，可选），创建后复制 Token。
+  2. Account ID 在 Cloudflare 后台首页右侧栏复制。
+  3. Worker（nexkit）→ Settings → Variables and Secrets，新增
+     Secret：`CF_API_TOKEN`（刚复制的 Token）、`CF_ACCOUNT_ID`
+     （Account ID），保存后等部署生效再刷新标签页。
+  Token 是只读权限，只存在 Cloudflare 里，不会发到浏览器，
+  不要把 Token 发给任何人。
+- 免费限额口径（Workers Free，账户级共享）：Workers 请求
+  10 万次/天；D1 读 500 万行/天、写 10 万行/天、存储 5GB；
+  KV 读 10 万/天、写/删/列表各 1000/天；R2 存储 10GB·月、
+  A 类操作 100 万次/月、B 类操作 1000 万次/月。R2 存储条按
+  当前占用估算（免费额度实际按 GB·月计）。Pages 构建次数未纳入。
+- 升级覆盖：`src/usage.js`（新增）、`src/api.js`、
+  `public/index.html`、`public/assets/app.js`、
+  `public/assets/style.css`、`package.json`、`README.md`
+  （`tests/` 可选）；**`wrangler.toml` 不要覆盖**
+  （保留你已填的 `database_id`）。
 
 ## v1.8.0 变更（从 v1.7 升级只覆盖代码，不用跑 SQL、不用改 Secret）
 
@@ -220,6 +254,9 @@
      如果你的归档字段不叫这个名字，改成实际字段名。
    - 登录密码也兼容 `NEXKIT_PASSWORD`（没设 `ADMIN_PASSWORD` 时自动用它）；
      `SESSION_SECRET` 合并版不再需要。
+   - 可选（「免费额度」标签用）：`CF_API_TOKEN`（只读 Token，
+     Account Analytics · Read）、`CF_ACCOUNT_ID`，建法见上方
+     v1.9.0 变更；不加也不影响其他功能，标签页会显示配置步骤。
 5. **上传代码**：把本包全部文件上传到 **Pan 的 GitHub 仓库**根目录（保持 `src/`、`public/` 层级），
    提交后等 Cloudflare 自动部署；或本地 `npx wrangler deploy`。
    **注意：部署目标是现有 Pan Worker，不要新建 Worker，也不要传到 NEXKIT 的

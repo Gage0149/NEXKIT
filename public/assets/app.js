@@ -19,7 +19,7 @@ const state = {
   limit: PAGE_SIZE,
   categoryOptions: [],  // 来自飞书单选字段选项（/api/meta），失败时从数据推导
   tagOptions: [],
-  mainTab: "resources", // resources | pan | settings（单页后台）
+  mainTab: "resources", // resources | pan | settings | usage（单页后台）
   panTab: "home",       // home | create | resources | bulk | analytics | edit
   panEditId: "",
   formDirty: false,
@@ -875,7 +875,7 @@ $("#listTab").onclick = () => { setLayout("table"); render(); writeUrlState(); }
 $("#loadMoreBtn").onclick = () => { state.limit += PAGE_SIZE; render(); };
 
 
-/* ---------- 单页后台：资源管理 | 分享与统计 | 分享设置 ---------- */
+/* ---------- 单页后台：资源管理 | 分享与统计 | 分享设置 | 免费额度 ---------- */
 const PAN_SUBTABS = [
   ["home", "⌂ 工作台"], ["create", "＋ 新建分享"], ["resources", "▦ 分享资源"],
   ["bulk", "⇧ 批量导入"], ["analytics", "▥ 数据统计"],
@@ -890,7 +890,9 @@ function switchMainTab(tab, panTab = null, editId = "") {
   $("#resourceChrome").classList.toggle("hidden", tab !== "resources");
   $("#panPanel").classList.toggle("hidden", tab !== "pan");
   $("#settingsPanel").classList.toggle("hidden", tab !== "settings");
+  $("#usagePanel").classList.toggle("hidden", tab !== "usage");
   const hash = tab === "settings" ? "#settings"
+    : tab === "usage" ? "#usage"
     : tab === "pan"
       ? state.panTab === "analytics" ? "#stats"
         : state.panTab === "edit" ? "#pan-edit:" + encodeURIComponent(state.panEditId)
@@ -899,10 +901,12 @@ function switchMainTab(tab, panTab = null, editId = "") {
   if (location.hash !== hash) history.replaceState(null, "", hash);
   if (tab === "pan") renderPan();
   if (tab === "settings") renderSettings();
+  if (tab === "usage") renderUsage();
 }
 function applyHashRoute() {
   const h = location.hash || "";
   if (h === "#settings") return switchMainTab("settings");
+  if (h === "#usage") return switchMainTab("usage");
   if (h === "#stats") return switchMainTab("pan", "analytics");
   if (h.startsWith("#pan-edit:"))
     return switchMainTab("pan", "edit", decodeURIComponent(h.slice(10)));
@@ -1488,6 +1492,110 @@ async function renderSettings() {
   } catch (e) {
     body.innerHTML = `<div class="pan-card"><p class="error">${esc(e.message)}</p></div>`;
   }
+}
+
+/* ---------- 免费额度：Cloudflare 用量看板 ---------- */
+function fmtCount(n) {
+  n = Number(n) || 0;
+  if (n >= 100000000) return (n / 100000000).toFixed(2) + " 亿";
+  if (n >= 10000) return (n / 10000).toFixed(n >= 100000 ? 1 : 2) + " 万";
+  return n.toLocaleString("zh-CN");
+}
+function fmtBytes(n) {
+  n = Number(n) || 0;
+  if (n >= 1024 ** 3) return (n / 1024 ** 3).toFixed(2) + " GB";
+  if (n >= 1024 ** 2) return (n / 1024 ** 2).toFixed(1) + " MB";
+  if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
+  return n + " B";
+}
+const fmtMetric = (m, v) => m.unit === "bytes" ? fmtBytes(v) : fmtCount(v);
+function usageBar(m) {
+  const level = m.pct > 90 ? "danger" : m.pct >= 70 ? "warn" : "ok";
+  const width = Math.min(100, m.pct);
+  return `<div class="usage-row">
+    <div class="usage-row-head"><span>${esc(m.label)}</span>
+      <b class="usage-pct ${level}">${m.pct}%</b></div>
+    <div class="usage-track"><b class="usage-fill ${level}" style="width:${width}%"></b></div>
+    <div class="usage-row-sub">已用 ${fmtMetric(m, m.used)} / 免费 ${fmtMetric(m, m.limit)}${m.note ? ` · ${esc(m.note)}` : ""}</div>
+  </div>`;
+}
+function usageSetupGuide(missing) {
+  return `<div class="pan-card usage-setup">
+    <h2>还没连接 Cloudflare 用量数据</h2>
+    <p class="muted">缺少配置：${missing.map((k) => `<code>${esc(k)}</code>`).join("、")}。
+    按下面步骤建一个<b>只读</b> Token 填进 Worker，就能在这里看到所有网站的免费额度用量。Token 只存在 Cloudflare 里，不会发到浏览器，也不要发给任何人。</p>
+    <ol class="usage-steps">
+      <li>打开 Cloudflare 后台，右上角头像 → <b>My Profile</b> → 左侧 <b>API Tokens</b> → <b>Create Token</b> → 最下面 <b>Create Custom Token</b>。</li>
+      <li>Token 名字随便填（如 nexkit-usage），权限加一条：<b>Account · Account Analytics · Read</b>。
+        想看 D1 存储大小再加 <b>Account · D1 · Read</b>（可选）。Account Resources 选你的账号。</li>
+      <li>点 Continue → Create Token，复制生成的 Token（只显示一次）。</li>
+      <li>Account ID 在 Cloudflare 后台首页右侧栏，或任意域名概览页右侧的 <b>Account ID</b>，复制它。</li>
+      <li>打开 Worker（nexkit）→ <b>Settings → Variables and Secrets</b> → Add：
+        类型选 <b>Secret</b>，加 <code>CF_API_TOKEN</code>（刚复制的 Token）和 <code>CF_ACCOUNT_ID</code>（Account ID）。</li>
+      <li>保存后等部署生效（或重新部署一次），回到这里刷新。</li>
+    </ol>
+  </div>`;
+}
+async function renderUsage(refresh = false) {
+  const panel = $("#usagePanel");
+  panel.innerHTML = `<header class="topbar"><div>
+      <p class="eyebrow">CLOUDFLARE FREE TIER</p><h1>免费额度</h1>
+      <p class="muted">你所有 Cloudflare 网站共用一份免费额度，这里看今日和本月用了多少</p></div>
+      <button type="button" class="btn ghost" id="usageRefresh">↻ 刷新</button></header>
+    <div id="usageBody"><p class="share-loading">正在查询 Cloudflare 用量…</p></div>`;
+  $("#usageRefresh").onclick = () => renderUsage(true);
+  const body = $("#usageBody");
+  let d;
+  try {
+    d = await api("usage" + (refresh ? "?refresh=1" : ""));
+  } catch (e) {
+    body.innerHTML = `<div class="pan-card"><p class="error">${esc(e.message)}</p></div>`;
+    return;
+  }
+  if (!d.configured) { body.innerHTML = usageSetupGuide(d.missing || []); return; }
+  const mins = d.windows.resetInMinutes;
+  const resetText = mins >= 60
+    ? `${Math.floor(mins / 60)} 小时 ${mins % 60} 分` : `${mins} 分钟`;
+  const errNotes = Object.entries(d.errors || {}).map(([k, v]) =>
+    `<p class="usage-err">⚠ ${esc(k)} 查询失败：${esc(v)}（没用这个产品或 Token 没给对应权限时会出现，不影响其他项）</p>`).join("");
+  const byScript = d.workers?.byScript || [];
+  const maxScript = Math.max(1, ...byScript.map((r) => r.requests));
+  const trend = d.workers?.trend || [];
+  const maxTrend = Math.max(1, ...trend.map((r) => r.requests));
+  body.innerHTML = `
+    <p class="muted usage-meta">数据更新于 ${esc(new Date(d.generatedAt).toLocaleString("zh-CN"))}${d.cached ? "（5 分钟内缓存，点刷新可更新）" : ""} · Cloudflare 统计有几分钟延迟</p>
+    ${errNotes}
+    <div class="pan-split usage-split">
+      <div class="pan-card"><h2>今日额度</h2>
+        <p class="muted usage-note">每日额度在 UTC 0 点重置（北京时间早上 8 点），还剩约 ${resetText}重置</p>
+        ${d.daily.length ? d.daily.map(usageBar).join("") : `<p class="muted">今日数据查询失败，见上方提示。</p>`}
+      </div>
+      <div class="pan-card"><h2>本月额度 <small class="muted">${esc(d.windows.monthLabel)}</small></h2>
+        <p class="muted usage-note">R2（图床）按月算。注意：R2 超量会<b>开始扣费</b>，Workers / D1 / KV 超量是<b>报错停服</b>到重置，不扣费</p>
+        ${d.monthly.length ? d.monthly.map(usageBar).join("") : `<p class="muted">本月数据查询失败，见上方提示。</p>`}
+      </div>
+    </div>
+    <div class="pan-split usage-split">
+      <div class="pan-card"><h2>今日每个 Worker 的请求</h2>
+        <p class="muted usage-note">看哪个站最吃额度${d.workers ? ` · 合计 ${fmtCount(d.workers.total)} 次，错误 ${fmtCount(d.workers.errors)} 次` : ""}</p>
+        ${byScript.length ? byScript.map((r) => `<div class="usage-script">
+          <div class="usage-row-head"><span>${esc(r.name)}</span>
+            <b>${fmtCount(r.requests)} 次 · ${r.share}%</b></div>
+          <div class="usage-track small"><b class="usage-fill ok" style="width:${Math.max(1, r.requests / maxScript * 100)}%"></b></div>
+        </div>`).join("") : `<p class="muted">今天还没有 Worker 请求记录。</p>`}
+        ${trend.length ? `<h2 class="usage-trend-h">近 30 天 Workers 请求</h2>
+        <div class="mini-bars">${trend.map((r) => `<div class="mini-bar-col" title="${esc(r.date)}：${fmtCount(r.requests)} 次">
+          <div class="mini-bar-track"><b class="mini-bar-view" style="height:${Math.max(2, r.requests / maxTrend * 100)}%"></b></div>
+          <span>${esc(r.date.slice(5))}</span></div>`).join("")}</div>` : ""}
+      </div>
+      <div class="pan-card"><h2>R2 存储桶（图床）</h2>
+        <p class="muted usage-note">每个桶的占用和本月操作次数</p>
+        ${d.r2Buckets?.length ? d.r2Buckets.map((b) => `<div class="usage-bucket">
+          <div class="usage-row-head"><span>${esc(b.name)}</span><b>${fmtBytes(b.bytes)}</b></div>
+          <div class="usage-row-sub">${fmtCount(b.objects)} 个文件 · 本月 A 类 ${fmtCount(b.classA)} 次 · B 类 ${fmtCount(b.classB)} 次</div>
+        </div>`).join("") : `<p class="muted">没有查到 R2 存储桶（没开通 R2 或图床不在 R2 上）。</p>`}
+      </div>
+    </div>`;
 }
 
 /* ---------- 弹窗：固定关闭按钮 / 点空白关闭 / Esc / 未保存确认 ---------- */
