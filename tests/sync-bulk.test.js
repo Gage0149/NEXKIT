@@ -151,7 +151,8 @@ test('bulk sync of 300 records uses chunked batches, stays correct', async () =>
     assert.equal(row.feishu_record_id, 'rec_1');
     const aliasRow = db.prepare(
       "SELECT alias FROM resource_aliases WHERE resource_id=? AND channel=''").get(row.id);
-    assert.equal(aliasRow.alias, 'RES-0001');
+    assert.match(aliasRow.alias, /^[abcdefghjkmnpqrstuvwxyz23456789]{8}$/);
+    assert.ok(db.prepare("SELECT 1 FROM alias_history WHERE alias='RES-0001'").get(), 'code legacy alias');
     const page = await call(env, '/r/RES-0001');
     assert.equal(page.status, 200);
     assert.match(await page.text(), /资源1/);
@@ -213,7 +214,7 @@ test('diagnostics returns counts/booleans only, always JSON', async () => {
     assert.ok(!text.includes('test-password'), 'no password values');
     const d = JSON.parse(text);
     assert.equal(d.ok, true);
-    assert.equal(d.version, '1.7.0');
+    assert.equal(d.version, '1.8.0');
     assert.equal(d.env.FEISHU_APP_ID, true);
     assert.equal(d.env.FEISHU_TABLE_ID, true);
     assert.equal(d.archiveField, 'NEXKIT状态');

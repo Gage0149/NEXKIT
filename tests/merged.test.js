@@ -220,7 +220,7 @@ test('merged worker end-to-end (mock D1 + mock Feishu)', async (t) => {
       assert.equal(missing.status, 404);
     });
 
-    await t.test('sync creates resources, code alias, links; archived disabled', async () => {
+    await t.test('sync creates resources, random alias + code legacy, links; archived disabled', async () => {
       const res = await call(env, '/api/sync', { method: 'POST', headers: auth, body: '{}' });
       assert.equal(res.status, 200);
       const summary = await res.json();
@@ -235,7 +235,8 @@ test('merged worker end-to-end (mock D1 + mock Feishu)', async (t) => {
       assert.equal(row.cover_file_token, 'tok123');
       const aliasRow = db.prepare(
         "SELECT alias FROM resource_aliases WHERE resource_id=? AND channel=''").get(row.id);
-      assert.equal(aliasRow.alias, 'VES-00015');
+      assert.match(aliasRow.alias, /^[abcdefghjkmnpqrstuvwxyz23456789]{8}$/, 'primary is random code');
+      assert.equal(db.prepare("SELECT resource_id FROM alias_history WHERE alias='VES-00015'").get().resource_id, row.id, 'code parked as legacy');
 
       const page = await call(env, '/r/VES-00015');
       assert.equal(page.status, 200);
@@ -278,7 +279,8 @@ test('merged worker end-to-end (mock D1 + mock Feishu)', async (t) => {
       });
       assert.equal(res.status, 200);
       const data = await res.json();
-      assert.equal(data.url, 'https://pan.example.com/r/VES-00015');
+      assert.match(data.url, /^https:\/\/pan\.example\.com\/r\/[abcdefghjkmnpqrstuvwxyz23456789]{8}$/);
+      assert.equal(data.legacyUrl, 'https://pan.example.com/r/VES-00015');
       for (const ch of ['小红书', '闲鱼', 'X', '微信'])
         assert.match(data.channels[ch], /^https:\/\/pan\.example\.com\/r\/[\w-]+$/);
     });

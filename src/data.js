@@ -42,6 +42,17 @@ export async function settings(e){
  catch{return {};} // pre-migration / missing table: fall back to env vars in callers
 }
 export const CHANNELS=['小红书','闲鱼','抖音','X','微信'];
+/** v1.8 random short codes: 8 chars, unambiguous alphabet (no 0/o/1/l/i). */
+export const RANDOM_ALPHABET='abcdefghjkmnpqrstuvwxyz23456789';
+export function randomCode(len=8){
+ const out=[];const buf=new Uint8Array(len*2);
+ while(out.length<len){
+  crypto.getRandomValues(buf);
+  for(const b of buf){if(b<248&&out.length<len)out.push(RANDOM_ALPHABET[b%RANDOM_ALPHABET.length]);}
+ }
+ return out.join('');
+}
+export const isRandomCode=(s)=>new RegExp(`^[${RANDOM_ALPHABET}]{8}$`).test(String(s||''));
 export async function genericAlias(e,id){
  const row=await first(e,"SELECT alias FROM resource_aliases WHERE resource_id=? AND channel=''",id);
  return row?.alias||'';
@@ -54,7 +65,7 @@ export async function alias(e,id,channel='',custom=''){
  const old=await first(e,'SELECT alias FROM resource_aliases WHERE resource_id=? AND channel=?',id,channel);
  if(old)return old.alias;
  for(let i=0;i<12;i++){
-  const code=custom||crypto.randomUUID().replaceAll('-','').slice(0,9);
+  const code=custom||randomCode();
   if(!/^[\w-]{3,64}$/.test(code))throw Error('短码只能用英文字母、数字、下划线或横线，长度3至64位');
   if(await aliasTaken(e,code)){if(custom)throw Error('这个短码已被使用，请换一个');continue}
   try{await run(e,'INSERT INTO resource_aliases(alias,resource_id,channel) VALUES(?,?,?) ON CONFLICT(resource_id,channel) DO NOTHING',code,id,channel);return (await first(e,'SELECT alias FROM resource_aliases WHERE resource_id=? AND channel=?',id,channel)).alias}catch(error){if(custom)throw Error('短码已被占用，请更换');}
@@ -66,13 +77,89 @@ export async function rotateAlias(e,id,channel){
  if(!channel)throw Error('通用短码不能重新生成');
  const old=await first(e,'SELECT alias FROM resource_aliases WHERE resource_id=? AND channel=?',id,channel);
  if(!old)return alias(e,id,channel);
- let next='';for(let i=0;i<15;i++){next=crypto.randomUUID().replaceAll('-','').slice(0,10);if(!await aliasTaken(e,next))break;next=''}
+ let next='';for(let i=0;i<15;i++){next=randomCode();if(!await aliasTaken(e,next))break;next=''}
  if(!next)throw Error('生成短码失败，请重试');
  await e.DB.batch([
   e.DB.prepare('INSERT OR IGNORE INTO alias_history(alias,resource_id,channel) VALUES(?,?,?)').bind(old.alias,id,channel),
   e.DB.prepare('UPDATE resource_aliases SET alias=? WHERE resource_id=? AND channel=?').bind(next,id,channel)
  ]);
  return next;
+}
+/**
+ * v1.8: primary short link is a random code, not the resource code.
+ * If the generic alias still equals the resource code (pre-v1.8), rotate
+ * it to a random code and park the code in alias_history so already
+ * published /r/VES-00018 links keep resolving to the same resource
+ * (stats are keyed by resource_id, so they merge automatically).
+ * Also parks the code in history when the primary is already random,
+ * so the code link works as a legacy alias. Idempotent.
+ * Returns { alias, legacyAlias } (legacyAlias '' when code is taken by
+ * another resource or there is no code).
+ */
+export async function ensureRandomPrimary(e,id){
+ const r=await first(e,'SELECT id,code FROM resources WHERE id=?',id);
+ if(!r)return{alias:'',legacyAlias:''};
+ const code=String(r.code||'').trim();
+ let generic=await genericAlias(e,id);
+ const statements=[];
+ if(generic&&code&&generic===code){
+  let next='';for(let i=0;i<15;i++){next=randomCode();if(!await aliasTaken(e,next))break;next=''}
+  if(next){
+   statements.push(e.DB.prepare("INSERT OR IGNORE INTO alias_history(alias,resource_id,channel) VALUES(?,?,'')").bind(code,id));
+   statements.push(e.DB.prepare("UPDATE resource_aliases SET alias=? WHERE resource_id=? AND channel=''").bind(next,id));
+   generic=next;
+  }
+ }else if(!generic){
+  generic=await alias(e,id,'');
+ }
+ let legacyAlias='';
+ if(code&&generic!==code){
+  const owner=await first(e,`SELECT resource_id FROM resource_aliases WHERE alias=?
+   UNION ALL SELECT resource_id FROM alias_history WHERE alias=? LIMIT 1`,code,code);
+  if(!owner)statements.push(e.DB.prepare("INSERT OR IGNORE INTO alias_history(alias,resource_id,channel) VALUES(?,?,'')").bind(code,id));
+  if(!owner||owner.resource_id===id)legacyAlias=code;
+ }
+ if(statements.length)await e.DB.batch(statements);
+ return{alias:generic,legacyAlias};
+}
+/**
+ * Batch version for list/sync entry points: rotate every code-based
+ * generic alias to random in a few queries, park codes in history.
+ * Safe to call on every admin list load — after the first pass there
+ * is nothing left to write.
+ */
+export async function migrateRandomPrimaries(e){
+ const [resources,aliasRows,historyRows,legacyRows]=await Promise.all([
+  query(e,"SELECT id,code FROM resources WHERE deleted_at IS NULL"),
+  query(e,'SELECT alias,resource_id,channel FROM resource_aliases'),
+  query(e,'SELECT alias,resource_id FROM alias_history'),
+  query(e,'SELECT alias FROM aliases').catch(()=>[]),
+ ]);
+ const taken=new Set([...aliasRows.map(a=>a.alias),...historyRows.map(a=>a.alias),...legacyRows.map(a=>a.alias)]);
+ const generic=new Map(aliasRows.filter(a=>a.channel==='').map(a=>[a.resource_id,a.alias]));
+ const historyOwner=new Map(historyRows.map(a=>[a.alias,a.resource_id]));
+ const statements=[];let changed=0;
+ const fresh=()=>{let c=randomCode();while(taken.has(c))c=randomCode();taken.add(c);return c};
+ for(const r of resources){
+  const code=String(r.code||'').trim();
+  const cur=generic.get(r.id);
+  if(!cur){
+   const next=fresh();
+   statements.push(e.DB.prepare("INSERT INTO resource_aliases(alias,resource_id,channel) VALUES(?,?,'') ON CONFLICT(resource_id,channel) DO NOTHING").bind(next,r.id));
+   generic.set(r.id,next);changed++;
+  }else if(code&&cur===code){
+   const next=fresh();
+   statements.push(e.DB.prepare("INSERT OR IGNORE INTO alias_history(alias,resource_id,channel) VALUES(?,?,'')").bind(code,r.id));
+   statements.push(e.DB.prepare("UPDATE resource_aliases SET alias=? WHERE resource_id=? AND channel='' AND alias=?").bind(next,r.id,code));
+   generic.set(r.id,next);historyOwner.set(code,r.id);changed++;
+  }
+  if(code&&generic.get(r.id)!==code&&!taken.has(code)){
+   statements.push(e.DB.prepare("INSERT OR IGNORE INTO alias_history(alias,resource_id,channel) VALUES(?,?,'')").bind(code,r.id));
+   taken.add(code);historyOwner.set(code,r.id);
+  }
+ }
+ for(let i=0;i<statements.length;i+=100)await e.DB.batch(statements.slice(i,i+100));
+ return changed;
 }
 export async function create(e,raw,title,custom=''){
  title=String(title||'').trim();if(!title)throw Error('请填写资源名称');
@@ -92,10 +179,11 @@ export async function create(e,raw,title,custom=''){
    }
   }
   if(add.length)await e.DB.batch(add);
-  const a=await alias(e,foundId);return {id:foundId,alias:a,existing:true};
+  const {alias:a,legacyAlias}=await ensureRandomPrimary(e,foundId);
+  return {id:foundId,alias:a,legacyAlias,existing:true};
  }
  if(custom){if(!/^[\w-]{3,64}$/.test(custom))throw Error('短码格式错误');if(await aliasTaken(e,custom))throw Error('短码已被使用，请换一个');}
- const id=crypto.randomUUID(),code=custom||crypto.randomUUID().replaceAll('-','').slice(0,10);
+ const id=crypto.randomUUID(),code=custom||randomCode();
  if(await aliasTaken(e,code))return create(e,raw,title,custom);
  const statements=[e.DB.prepare('INSERT INTO resources(id,title,cover,enabled,created_at) VALUES(?,?,\'\',1,CURRENT_TIMESTAMP)').bind(id,title)];
  for(const l of links){statements.push(e.DB.prepare('INSERT INTO resource_links(resource_id,platform,share_id,pwd,enabled) VALUES(?,?,?,?,1)').bind(id,l.p,l.id,l.pwd));statements.push(e.DB.prepare('INSERT OR IGNORE INTO legacy_routes(platform,share_id,resource_id) VALUES(?,?,?)').bind(l.p,l.id,id));}

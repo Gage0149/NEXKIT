@@ -111,7 +111,7 @@ test('v1.7 short link + counts + replace-link keeps alias', async () => {
     const auth = { Cookie: cookie, Origin: 'https://nex.example.com',
       'Content-Type': 'application/json' };
 
-    // sync from Feishu -> generic alias is the resource code
+    // sync from Feishu -> generic alias is random, code is legacy
     const sync = await call('/api/sync', { method: 'POST', headers: auth, body: '{}' });
     assert.equal(sync.status, 200);
     const resId = db.prepare(
@@ -122,7 +122,9 @@ test('v1.7 short link + counts + replace-link keeps alias', async () => {
       method: 'POST', headers: auth,
       body: JSON.stringify({ record_id: 'rec1', code: 'VES-00001' }),
     })).json();
-    assert.equal(share1.url, 'https://nex.example.com/r/VES-00001');
+    assert.match(share1.url, /^https:\/\/nex\.example\.com\/r\/[abcdefghjkmnpqrstuvwxyz23456789]{8}$/);
+    assert.equal(share1.legacyUrl, 'https://nex.example.com/r/VES-00001');
+    const primaryAlias = share1.alias;
     const douyinUrl = share1.channels['抖音'];
     assert.ok(douyinUrl);
 
@@ -140,8 +142,9 @@ test('v1.7 short link + counts + replace-link keeps alias', async () => {
     const list = await (await call('/api/resources', { headers: auth })).json();
     const info = list.share.rec1;
     assert.ok(info, 'share info keyed by record_id');
-    assert.equal(info.alias, 'VES-00001');
-    assert.equal(info.shortUrl, 'https://nex.example.com/r/VES-00001');
+    assert.equal(info.alias, primaryAlias);
+    assert.equal(info.shortUrl, share1.url);
+    assert.equal(info.legacyUrl, 'https://nex.example.com/r/VES-00001');
     assert.equal(info.views, 3);
     assert.equal(info.opens, 3);
     assert.equal(info.quarkOpens, 2);
@@ -149,7 +152,7 @@ test('v1.7 short link + counts + replace-link keeps alias', async () => {
     assert.equal(info.copies, 1);
     assert.equal(info.todayOpens, 3);
     assert.ok(info.lastOpenAt, 'last open time present');
-    assert.equal(list.shareByCode['VES-00001'].alias, 'VES-00001');
+    assert.equal(list.shareByCode['VES-00001'].alias, primaryAlias);
 
     // share page serves old quark link with auto-filled code
     let page = await (await call('/r/VES-00001')).text();
@@ -177,7 +180,7 @@ test('v1.7 short link + counts + replace-link keeps alias', async () => {
     // alias + channel aliases unchanged, stats preserved
     const aliases = db.prepare(
       'SELECT alias,channel FROM resource_aliases WHERE resource_id=?').all(resId);
-    assert.equal(aliases.find((a) => a.channel === '').alias, 'VES-00001');
+    assert.equal(aliases.find((a) => a.channel === '').alias, primaryAlias);
     assert.equal('https://nex.example.com/r/' +
       aliases.find((a) => a.channel === '抖音').alias, douyinUrl);
     const opens = db.prepare(
@@ -204,7 +207,7 @@ test('v1.7 short link + counts + replace-link keeps alias', async () => {
     assert.match(page, /new999/, 'quark link untouched by baidu replace');
     assert.equal(db.prepare(
       "SELECT alias FROM resource_aliases WHERE resource_id=? AND channel=''")
-      .get(resId).alias, 'VES-00001', 'generic alias still unchanged');
+      .get(resId).alias, primaryAlias, 'generic alias still unchanged');
   } finally {
     restore();
   }
@@ -213,7 +216,7 @@ test('v1.7 short link + counts + replace-link keeps alias', async () => {
 test('v1.7 frontend hooks: short row, counts, dead badge, replace', () => {
   const app = read('public/assets/app.js');
   for (const hook of ['shortRow', 'countsRow', '未生成短链', '生成短链接',
-    '复制短链接', '链接失效 · 需换新链接', 'isLinkDead', 'data-act="replace"',
+    '复制短链接', '链接失效', 'isLinkDead', 'data-act="replace"',
     '换链接', 'detail-short', 'detail-stats', '最近打开', '打开夸克',
     '按打开次数', 'shortDisplay', 'editorShortLink'])
     assert.ok(app.includes(hook) || read('public/index.html').includes(hook), hook);

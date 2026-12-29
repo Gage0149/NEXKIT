@@ -1,12 +1,11 @@
 // Feishu -> D1 sync. Feishu Bitable is the master for resource data;
 // D1 keeps short links, channel aliases, stats, settings and this sync cache.
 // Matching order: feishu_record_id first, then resource code (资源编号).
-// Generic alias prefers the resource code so short links look like /r/VES-00015.
+// v1.8: primary alias is a random 8-char code (/r/k7x9p2qm); the resource
+// code stays working forever as a legacy alias via alias_history.
 
-import { first, query, run, parse, alias, aliasTaken, getLinks, CHANNELS } from './data.js';
+import { first, query, run, parse, alias, getLinks, CHANNELS, randomCode, ensureRandomPrimary } from './data.js';
 import { listAllRecords, getRecord, recordData } from './feishu.js';
-
-const CODE_ALIAS = /^[\w-]{3,64}$/;
 
 async function findExisting(env, data) {
   if (data.recordId) {
@@ -68,15 +67,10 @@ async function syncLink(env, resourceId, platform, url, warnings) {
   ]);
 }
 
-async function ensureGenericAlias(env, resourceId, code, warnings) {
-  const existing = await first(
-    env, "SELECT alias FROM resource_aliases WHERE resource_id=? AND channel=''", resourceId);
-  if (existing) return existing.alias;
-  if (code && CODE_ALIAS.test(code)) {
-    if (!(await aliasTaken(env, code))) return alias(env, resourceId, '', code);
-    warnings.push(`编号 ${code} 已被用作其他短码，已改用随机短码`);
-  }
-  return alias(env, resourceId, '');
+async function ensureGenericAlias(env, resourceId) {
+  // Random primary; code parked in alias_history as legacy (see data.js).
+  const { alias: primary } = await ensureRandomPrimary(env, resourceId);
+  return primary;
 }
 
 /**
@@ -125,7 +119,7 @@ export async function syncRecord(env, record) {
 
   await syncLink(env, id, 'quark', data.quark, warnings);
   await syncLink(env, id, 'baidu', data.baidu, warnings);
-  const generic = await ensureGenericAlias(env, id, data.code, warnings);
+  const generic = await ensureGenericAlias(env, id);
   return { id, alias: generic, created, disabled: !enabled, code: data.code, warnings };
 }
 
@@ -140,7 +134,7 @@ export async function syncRecord(env, record) {
  * memory (updating the in-memory maps as we go so intra-run conflicts are
  * caught exactly like sequential execution), then write with DB.batch in
  * chunks. Semantics match syncRecord: match by feishu_record_id then code,
- * code-preferred generic alias, archived -> disabled, removed link ->
+ * random generic alias (+ code legacy alias), archived -> disabled, removed link ->
  * disable that pan, platform mismatch / link owned by another resource ->
  * warning + skip that link.
  */
@@ -339,20 +333,33 @@ export async function syncAll(env) {
       planLink(id, 'quark', data.quark, warnings);
       planLink(id, 'baidu', data.baidu, warnings);
 
-      if (!genericAlias.has(id)) {
-        let aliasCode = '';
-        if (data.code && CODE_ALIAS.test(data.code)) {
-          if (!takenAliases.has(data.code)) aliasCode = data.code;
-          else warnings.push(`编号 ${data.code} 已被用作其他短码，已改用随机短码`);
-        }
-        while (!aliasCode) {
-          const candidate = crypto.randomUUID().replaceAll('-', '').slice(0, 9);
-          if (!takenAliases.has(candidate)) aliasCode = candidate;
-        }
+      // v1.8 random primary; resource code becomes a legacy alias so
+      // previously published /r/<code> links keep working.
+      const freshCode = () => {
+        let c = randomCode();
+        while (takenAliases.has(c)) c = randomCode();
+        takenAliases.add(c);
+        return c;
+      };
+      const curGeneric = genericAlias.get(id);
+      if (!curGeneric) {
+        const aliasCode = freshCode();
         stmt('INSERT INTO resource_aliases(alias,resource_id,channel) VALUES(?,?,?)',
           aliasCode, id, '');
-        takenAliases.add(aliasCode);
         genericAlias.set(id, aliasCode);
+      } else if (data.code && curGeneric === data.code) {
+        const aliasCode = freshCode();
+        stmt("INSERT OR IGNORE INTO alias_history(alias,resource_id,channel) VALUES(?,?,'')",
+          data.code, id);
+        stmt("UPDATE resource_aliases SET alias=? WHERE resource_id=? AND channel='' AND alias=?",
+          aliasCode, id, data.code);
+        genericAlias.set(id, aliasCode);
+      }
+      if (data.code && genericAlias.get(id) !== data.code &&
+          !takenAliases.has(data.code)) {
+        stmt("INSERT OR IGNORE INTO alias_history(alias,resource_id,channel) VALUES(?,?,'')",
+          data.code, id);
+        takenAliases.add(data.code);
       }
 
       for (const w of warnings) summary.errors.push(`${label}：${w}`);
@@ -394,18 +401,15 @@ export async function syncOneByRecordId(env, recordId) {
  * returned unchanged, so repeat clicks are stable.
  */
 async function ensureAllAliases(env, row, warnings) {
+  // Rotate a pre-v1.8 code-based primary to random (code -> legacy).
+  const primary = await ensureRandomPrimary(env, row.id);
   const existing = await query(
     env, 'SELECT alias, channel FROM resource_aliases WHERE resource_id=?', row.id);
   const byChannel = new Map(existing.map((a) => [a.channel, a.alias]));
   const wanted = ['', ...CHANNELS].filter((ch) => !byChannel.has(ch));
   if (wanted.length) {
     const candidates = new Map();
-    for (const ch of wanted) {
-      if (ch === '' && row.code && CODE_ALIAS.test(row.code))
-        candidates.set(ch, row.code);
-      else
-        candidates.set(ch, crypto.randomUUID().replaceAll('-', '').slice(0, 9));
-    }
+    for (const ch of wanted) candidates.set(ch, randomCode());
     const codes = [...candidates.values()];
     const takenRows = await query(env,
       `SELECT alias FROM resource_aliases WHERE alias IN (${codes.map(() => '?').join(',')})
@@ -417,10 +421,7 @@ async function ensureAllAliases(env, row, warnings) {
     for (const ch of wanted) {
       let code = candidates.get(ch);
       if (taken.has(code)) {
-        if (ch === '' && code === row.code)
-          warnings.push(`编号 ${row.code} 已被用作其他短码，已改用随机短码`);
-        do { code = crypto.randomUUID().replaceAll('-', '').slice(0, 9); }
-        while (taken.has(code));
+        do { code = randomCode(); } while (taken.has(code));
       }
       taken.add(code);
       inserts.push(env.DB.prepare(
@@ -432,6 +433,7 @@ async function ensureAllAliases(env, row, warnings) {
       env, 'SELECT alias, channel FROM resource_aliases WHERE resource_id=?', row.id);
     for (const a of after) byChannel.set(a.channel, a.alias);
   }
+  byChannel.legacyAlias = primary.legacyAlias;
   return byChannel;
 }
 
@@ -483,6 +485,8 @@ export async function ensureShare(env, origin, { record_id = '', code = '' } = {
     hasLinks: links.length > 0,
     alias: generic,
     url: `${origin}/r/${generic}`,
+    legacyAlias: byChannel.legacyAlias || '',
+    legacyUrl: byChannel.legacyAlias ? `${origin}/r/${byChannel.legacyAlias}` : '',
     channels,
     warning: warnings.join('；'),
   };

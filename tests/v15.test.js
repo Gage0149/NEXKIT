@@ -107,7 +107,7 @@ test('pan API: overview/list/analytics/settings/create/action + redirects', asyn
 
   const overview = await get('/api/pan/overview');
   assert.equal(overview.total, 1);
-  assert.equal(overview.recent[0].url, 'https://nex.example.com/r/VES-00001');
+  assert.match(overview.recent[0].url, /^https:\/\/nex\.example\.com\/r\/[abcdefghjkmnpqrstuvwxyz23456789]{8}$/, 'overview migrates to random primary');
 
   const list = await get('/api/pan/resources?filter=both&q=VES');
   assert.equal(list.items.length, 1);

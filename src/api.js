@@ -12,7 +12,7 @@ import {
   recordData, sanitizeFields, coverResponse, looksLikeImage, uploadCover,
 } from './feishu.js';
 import { syncAll, syncOneByRecordId, ensureShare } from './sync.js';
-import { first, query } from './data.js';
+import { first, query, migrateRandomPrimaries } from './data.js';
 import { panApi } from './pan-api.js';
 
 const MERGE_COLUMNS = [
@@ -30,7 +30,7 @@ const MERGE_COLUMNS = [
 async function diagnostics(env) {
   const out = {
     ok: true,
-    version: '1.7.0',
+    version: '1.8.0',
     env: {
       FEISHU_APP_ID: Boolean(env.FEISHU_APP_ID),
       FEISHU_APP_SECRET: Boolean(env.FEISHU_APP_SECRET),
@@ -247,9 +247,15 @@ export async function apiHandler(req, env, url, ctx = null) {
       // 「未生成短链」.
       const share = {};
       const shareByCode = {};
+      // v1.8: rotate code-based primaries to random codes (code stays
+      // as legacy alias). Idempotent; no-op after the first pass.
+      await migrateRandomPrimaries(env).catch(() => {});
       try {
         const rows = await query(env, `
-          SELECT r.feishu_record_id, r.code, a.alias,
+          SELECT r.id d1_id, r.feishu_record_id, r.code, a.alias,
+            (SELECT alias FROM alias_history h
+              WHERE h.resource_id=r.id AND h.channel=''
+              ORDER BY (h.alias=r.code) DESC LIMIT 1) legacy_alias,
             COALESCE(s.views,0) views, COALESCE(s.opens,0) opens,
             COALESCE(s.quark_opens,0) quark_opens,
             COALESCE(s.baidu_opens,0) baidu_opens,
@@ -276,8 +282,11 @@ export async function apiHandler(req, env, url, ctx = null) {
           WHERE r.deleted_at IS NULL`);
         for (const row of rows) {
           const info = {
+            d1Id: row.d1_id || '',
             alias: row.alias || '',
             shortUrl: row.alias ? `${url.origin}/r/${row.alias}` : '',
+            legacyAlias: row.legacy_alias || '',
+            legacyUrl: row.legacy_alias ? `${url.origin}/r/${row.legacy_alias}` : '',
             views: row.views || 0,
             opens: row.opens || 0,
             quarkOpens: row.quark_opens || 0,

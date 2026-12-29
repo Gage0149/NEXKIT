@@ -6,6 +6,7 @@ import { json, safeURL } from './common.js';
 import {
   query, first, run, create, alias, aliasTaken, parse, getResource,
   getLinks, getAliases, updateResource, softDelete, rotateAlias, settings,
+  migrateRandomPrimaries, ensureRandomPrimary,
 } from './data.js';
 
 export const PAN_CHANNELS = ['闲鱼', '小红书', '抖音', 'X', '微信', 'Telegram'];
@@ -24,6 +25,7 @@ async function stats(env, days) {
 }
 
 async function overview(env, origin) {
+  await migrateRandomPrimaries(env).catch(() => {});
   const [total, stat, recent, config] = await Promise.all([
     first(env, 'SELECT COUNT(*) n FROM resources WHERE deleted_at IS NULL'),
     stats(env, 1),
@@ -46,14 +48,16 @@ async function overview(env, origin) {
 }
 
 async function resourceList(env, origin, url) {
+  await migrateRandomPrimaries(env).catch(() => {});
   const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
   const filter = url.searchParams.get('filter') || 'all';
   const page = Math.max(1, Math.min(99999, Number(url.searchParams.get('page')) || 1));
   const pattern = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
   const clauses = ['r.deleted_at IS NULL',
     `(r.title LIKE ? ESCAPE '\\' OR r.code LIKE ? ESCAPE '\\' OR r.id LIKE ? ESCAPE '\\'
-      OR EXISTS(SELECT 1 FROM resource_aliases a WHERE a.resource_id=r.id AND a.alias LIKE ? ESCAPE '\\'))`];
-  const args = [pattern, pattern, pattern, pattern];
+      OR EXISTS(SELECT 1 FROM resource_aliases a WHERE a.resource_id=r.id AND a.alias LIKE ? ESCAPE '\\')
+      OR EXISTS(SELECT 1 FROM alias_history h WHERE h.resource_id=r.id AND h.alias LIKE ? ESCAPE '\\'))`];
+  const args = [pattern, pattern, pattern, pattern, pattern];
   if (filter === 'off') clauses.push('r.enabled=0');
   if (filter === 'quark') clauses.push(
     `EXISTS(SELECT 1 FROM resource_links l WHERE l.resource_id=r.id AND l.platform='quark' AND l.enabled=1)
@@ -67,6 +71,8 @@ async function resourceList(env, origin, url) {
   const rows = await query(env,
     `SELECT r.id,r.title,r.code,r.cover,r.cover_file_token,r.enabled,r.created_at,r.feishu_record_id,
      (SELECT alias FROM resource_aliases a WHERE a.resource_id=r.id AND a.channel='') alias,
+     (SELECT alias FROM alias_history h WHERE h.resource_id=r.id AND h.channel=''
+        ORDER BY (h.alias=r.code) DESC LIMIT 1) legacy_alias,
      ((SELECT COUNT(*) FROM events_v3 v WHERE v.resource_id=r.id AND kind='view')
       +(SELECT COUNT(*) FROM events e JOIN legacy_routes lr
         ON lr.platform=e.platform AND lr.share_id=e.share_id
@@ -91,6 +97,7 @@ async function resourceList(env, origin, url) {
       return {
         ...r,
         url: r.alias ? short(origin, r.alias) : '',
+        legacyUrl: r.legacy_alias ? short(origin, r.legacy_alias) : '',
         quark: sub.some((l) => l.platform === 'quark' && l.enabled),
         baidu: sub.some((l) => l.platform === 'baidu' && l.enabled),
         coverUrl: safeURL(r.cover) ? r.cover
@@ -103,6 +110,7 @@ async function resourceList(env, origin, url) {
 async function resourceDetail(env, origin, id) {
   const r = await getResource(env, id);
   if (!r) return null;
+  const primary = await ensureRandomPrimary(env, id).catch(() => ({}));
   const [links, aliases] = await Promise.all([getLinks(env, id), getAliases(env, id)]);
   const generic = aliases.find((a) => !a.channel)?.alias || '';
   const net = (p) => {
@@ -117,7 +125,10 @@ async function resourceDetail(env, origin, id) {
   return {
     id: r.id, title: r.title, code: r.code || '', cover: r.cover || '',
     enabled: Boolean(r.enabled), feishu: Boolean(r.feishu_record_id),
-    alias: generic, url: generic ? short(origin, generic) : '',
+    alias: primary.alias || generic,
+    url: (primary.alias || generic) ? short(origin, primary.alias || generic) : '',
+    legacyAlias: primary.legacyAlias || '',
+    legacyUrl: primary.legacyAlias ? short(origin, primary.legacyAlias) : '',
     quark: net('quark'), baidu: net('baidu'),
     channels: PAN_CHANNELS.map((ch) => {
       const a = aliases.find((x) => x.channel === ch);
@@ -201,6 +212,91 @@ async function analytics(env, url) {
     douyinDetected: douyinDetected.map(rankRow),
   };
 }
+/**
+ * Per-resource stats (v1.8): total / today / yesterday / 7d / 30d /
+ * last hour （实时） + 14-day daily series, Beijing-time boundaries.
+ * Merges events_v3 with pre-merge legacy events (via legacy_routes).
+ * :id may be the D1 id, the resource code, or any alias (random,
+ * legacy code, channel) so Carter can look a resource up by whatever
+ * link he has at hand.
+ */
+async function resourceStats(env, origin, key) {
+  let r = await first(env,
+    'SELECT * FROM resources WHERE id=? AND deleted_at IS NULL', key);
+  if (!r) r = await first(env,
+    "SELECT * FROM resources WHERE code=? AND code<>'' AND deleted_at IS NULL", key);
+  if (!r) {
+    const route = await first(env,
+      `SELECT resource_id FROM resource_aliases WHERE alias=?
+       UNION ALL SELECT resource_id FROM alias_history WHERE alias=? LIMIT 1`,
+      key, key);
+    if (route) r = await getResource(env, route.resource_id);
+  }
+  if (!r) return null;
+  const primary = await ensureRandomPrimary(env, r.id).catch(() => ({}));
+  // Unified event stream: new events + legacy events for this resource.
+  const stream = `
+    SELECT kind, platform, created FROM events_v3 WHERE resource_id=?
+    UNION ALL
+    SELECT e.kind, e.platform, e.created FROM events e
+      JOIN legacy_routes lr ON lr.platform=e.platform AND lr.share_id=e.share_id
+      WHERE lr.resource_id=?`;
+  const agg = await first(env, `
+    SELECT
+      SUM(kind='view') total_views, SUM(kind='open') total_opens,
+      SUM(kind='copy') total_copies,
+      SUM(kind='open' AND platform='quark') quark_opens,
+      SUM(kind='open' AND platform='baidu') baidu_opens,
+      SUM(kind='view' AND date(created,'+8 hours')=date('now','+8 hours')) today_views,
+      SUM(kind='open' AND date(created,'+8 hours')=date('now','+8 hours')) today_opens,
+      SUM(kind='view' AND date(created,'+8 hours')=date('now','+8 hours','-1 day')) yesterday_views,
+      SUM(kind='open' AND date(created,'+8 hours')=date('now','+8 hours','-1 day')) yesterday_opens,
+      SUM(kind='view' AND date(created,'+8 hours')>=date('now','+8 hours','-6 days')) d7_views,
+      SUM(kind='open' AND date(created,'+8 hours')>=date('now','+8 hours','-6 days')) d7_opens,
+      SUM(kind='view' AND date(created,'+8 hours')>=date('now','+8 hours','-29 days')) d30_views,
+      SUM(kind='open' AND date(created,'+8 hours')>=date('now','+8 hours','-29 days')) d30_opens,
+      SUM(kind='view' AND created>=datetime('now','-1 hour')) hour_views,
+      SUM(kind='open' AND created>=datetime('now','-1 hour')) hour_opens,
+      MAX(CASE WHEN kind='view' THEN datetime(created,'+8 hours') END) last_view_at,
+      MAX(CASE WHEN kind='open' THEN datetime(created,'+8 hours') END) last_open_at
+    FROM (${stream})`, r.id, r.id).catch(() => null);
+  const dailyRows = await query(env, `
+    SELECT date(created,'+8 hours') day,
+      SUM(kind='view') views, SUM(kind='open') opens
+    FROM (${stream})
+    WHERE date(created,'+8 hours')>=date('now','+8 hours','-13 days')
+    GROUP BY day`, r.id, r.id).catch(() => []);
+  const byDay = new Map(dailyRows.map((x) => [x.day, x]));
+  const daily = Array.from({ length: 14 }, (_, i) => {
+    const day = new Date(Date.now() + 28800000 - (13 - i) * 86400000)
+      .toISOString().slice(0, 10);
+    const row = byDay.get(day);
+    return { day, views: row?.views || 0, opens: row?.opens || 0 };
+  });
+  const win = (v, o) => ({ views: agg?.[v] || 0, opens: agg?.[o] || 0 });
+  return {
+    id: r.id, title: r.title, code: r.code || '',
+    alias: primary.alias || '',
+    url: primary.alias ? short(origin, primary.alias) : '',
+    legacyAlias: primary.legacyAlias || '',
+    legacyUrl: primary.legacyAlias ? short(origin, primary.legacyAlias) : '',
+    total: {
+      ...win('total_views', 'total_opens'),
+      copies: agg?.total_copies || 0,
+      quarkOpens: agg?.quark_opens || 0,
+      baiduOpens: agg?.baidu_opens || 0,
+    },
+    today: win('today_views', 'today_opens'),
+    yesterday: win('yesterday_views', 'yesterday_opens'),
+    last7: win('d7_views', 'd7_opens'),
+    last30: win('d30_views', 'd30_opens'),
+    lastHour: win('hour_views', 'hour_opens'),
+    lastViewAt: agg?.last_view_at || '',
+    lastOpenAt: agg?.last_open_at || '',
+    daily,
+    generatedAt: new Date(Date.now() + 28800000).toISOString().slice(0, 19).replace('T', ' '),
+  };
+}
 async function createShare(env, origin, body) {
   const cover = String(body.cover || '').trim();
   if (cover && !safeURL(cover)) throw Error('封面图片必须是 HTTPS 地址');
@@ -214,7 +310,10 @@ async function createShare(env, origin, body) {
   }
   return {
     ok: true, id: z.id, existing: z.existing,
-    alias: z.alias, url: short(origin, z.alias), channels,
+    alias: z.alias, url: short(origin, z.alias),
+    legacyAlias: z.legacyAlias || '',
+    legacyUrl: z.legacyAlias ? short(origin, z.legacyAlias) : '',
+    channels,
   };
 }
 
@@ -333,6 +432,12 @@ export async function panApi(req, env, url, readJson) {
       return json(await createShare(env, url.origin, await readJson(req)));
     if (path === 'bulk' && method === 'POST')
       return json(await bulkImport(env, url.origin, await readJson(req)));
+    const statsMatch = path.match(/^resource\/([^/]+)\/stats$/);
+    if (statsMatch && method === 'GET') {
+      const r = await resourceStats(
+        env, url.origin, decodeURIComponent(statsMatch[1]));
+      return r ? json(r) : json({ error: '资源不存在或已经删除' }, 404);
+    }
     const detail = path.match(/^resource\/([^/]+)$/);
     if (detail && method === 'GET') {
       const r = await resourceDetail(env, url.origin, decodeURIComponent(detail[1]));

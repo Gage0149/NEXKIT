@@ -119,8 +119,11 @@ function normalizeRecord(r, shareInfo = {}) {
   const g = (k) => f[k] ?? "";
   return {
     // v1.7 短链接 + 打开次数（来自 /api/resources 的 D1 联表）
+    d1Id: shareInfo.d1Id || "",
     alias: shareInfo.alias || "",
     shortUrl: shareInfo.shortUrl || "",
+    legacyAlias: shareInfo.legacyAlias || "",
+    legacyUrl: shareInfo.legacyUrl || "",
     views: shareInfo.views || 0,
     opens: shareInfo.opens || 0,
     quarkOpens: shareInfo.quarkOpens || 0,
@@ -257,7 +260,7 @@ function filtered() {
     if (sf === "incomplete" && !isIncomplete(r)) return false;
     if (q) {
       const hay = [r.resourceId, r.name, r.category, r.tags.join(" "), r.description,
-        r.linkStatus, r.xhs, r.xianyu, r.twitter, r.alias, r.shortUrl].join(" ").toLowerCase();
+        r.linkStatus, r.xhs, r.xianyu, r.twitter, r.alias, r.shortUrl, r.legacyAlias, r.legacyUrl].join(" ").toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -276,6 +279,12 @@ function publishBadges(r) {
   const badge = (icon, label, v) =>
     `<span class="pub-badge ${isPublished(v) ? "on" : "off"}" title="${label}：${esc(v || "未设置")}">${icon}${isPublished(v) ? "已发布" : "未发布"}</span>`;
   return `<div class="pub-badges">${badge("🍠", "小红书", r.xhs)}${badge("🐟", "闲鱼", r.xianyu)}${badge("✖︎", "Twitter", r.twitter)}</div>`;
+}
+/* v1.8 卡片精简：发布状态只留小圆点，详情里看完整徽标 */
+function publishDots(r) {
+  const dot = (label, v) =>
+    `<span class="pub-dot ${isPublished(v) ? "on" : "off"}" title="${label}：${esc(v || "未设置")}">${label}</span>`;
+  return `<span class="pub-dots">${dot("小红书", r.xhs)}${dot("闲鱼", r.xianyu)}${dot("X", r.twitter)}</span>`;
 }
 function linkButtons(r) {
   const btns = [];
@@ -314,7 +323,7 @@ function shortRow(r) {
 function countsRow(r) {
   const today = r.todayOpens ? ` · 今日打开 ${r.todayOpens.toLocaleString()}` : "";
   return `<button type="button" class="counts-row" data-act="stats" data-id="${esc(r.id)}"
-    title="点击查看数据统计">👁 访问 ${r.views.toLocaleString()} · 打开 ${r.opens.toLocaleString()}${today}</button>`;
+    title="点击查看这个资源的访问数据">👁 访问 ${r.views.toLocaleString()} · 打开 ${r.opens.toLocaleString()}${today}</button>`;
 }
 function renderStats() {
   const base = state.statsBase;
@@ -341,22 +350,23 @@ function render() {
         ${r.cover ? `<img src="${esc(coverSrc(r.cover))}" alt="${esc(r.name)}" width="800" height="600" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : "◇"}
       </div>
       <div class="card-body">
-        <h3 class="card-title" data-act="detail" data-id="${esc(r.id)}">${esc(r.name || "未命名资源")}</h3>
-        <p class="card-desc">${esc(r.description || "暂无简介")}</p>
-        <div class="chips">
+        <h3 class="card-title card-title-clamp" data-act="detail" data-id="${esc(r.id)}">${esc(r.name || "未命名资源")}</h3>
+        <div class="chips card-chips">
           <span class="chip">${esc(r.resourceId || "无编号")}</span>
           <span class="chip">${esc(r.category || "未分类")}</span>
-          ${r.tags.slice(0, 3).map((t) => `<button class="chip chip-btn" data-act="tag" data-tag="${esc(t)}">${esc(t)}</button>`).join("")}
-          ${isLinkDead(r) ? `<span class="chip danger" title="网盘链接已失效，点编辑换新链接，短链接不变">链接失效 · 需换新链接</span>`
+          ${isLinkDead(r) ? `<span class="chip danger" title="网盘链接已失效，点开详情换新链接，短链接不变">链接失效</span>`
             : hasLinkIssue(r) ? `<span class="chip warn">${esc(r.linkStatus)}</span>` : ""}
         </div>
         ${shortRow(r)}
         ${countsRow(r)}
-        ${publishBadges(r)}
-        ${linkButtons(r)}
-        <div class="card-foot">
-          <span class="muted tiny">${esc(dateText(r.updatedMs))}</span>
-          <div class="card-actions">${rowActions(r)}</div>
+        <div class="card-foot-simple">
+          ${publishDots(r)}
+          <span class="card-foot-btns">
+            <button class="mini-btn accent" data-act="share" data-id="${esc(r.id)}">🔗 分享链接</button>
+            ${state.view === "archived"
+              ? `<button class="text-btn" data-act="restore" data-id="${esc(r.id)}">恢复</button>`
+              : `<button class="text-btn" data-act="edit" data-id="${esc(r.id)}">编辑</button>`}
+          </span>
         </div>
       </div>
     </article>`).join("");
@@ -367,8 +377,8 @@ function render() {
       <td>${esc(r.category || "未分类")}</td>
       <td>${shortRow(r)}</td>
       <td>${countsRow(r)}</td>
-      <td>${linkButtons(r)}</td>
-      <td>${publishBadges(r)}</td>
+      <td><button class="mini-btn accent" data-act="share" data-id="${esc(r.id)}">🔗 分享链接</button></td>
+      <td>${publishDots(r)}</td>
       <td>${esc(dateText(r.updatedMs))}</td>
       <td>${rowActions(r)}</td>
     </tr>`).join("");
@@ -386,6 +396,7 @@ async function copyText(text, okMsg) {
 }
 function deliveryText(r) {
   const lines = [r.name || "资源"];
+  if (r.shortUrl) lines.push(`短链接：${r.shortUrl}`);
   if (r.quark) lines.push(`夸克网盘：${r.quark}`);
   if (r.baidu) lines.push(`百度网盘：${r.baidu}`);
   return lines.join("\n");
@@ -406,7 +417,8 @@ async function openShare(r) {
          <button class="mini-btn" data-share-copy="${esc(url)}">复制</button></div>` : "";
     $("#shareBody").innerHTML =
       (data.enabled ? "" : `<p class="error">注意：这个资源当前处于停用/归档状态，访客打开会看到“暂时无法访问”。</p>`) +
-      row("通用链接", data.url) +
+      row("通用链接（随机短链）", data.url) +
+      (data.legacyUrl ? row("旧编号链接（仍可用）", data.legacyUrl) : "") +
       Object.entries(data.channels || {}).map(([ch, url]) => row(ch, url)).join("") +
       (data.warning ? `<p class="form-note">${esc(data.warning)}</p>` : "");
   };
@@ -424,6 +436,8 @@ async function openShare(r) {
     if (data.alias && r.alias !== data.alias) {
       r.alias = data.alias; r.shortUrl = data.url; render();
     }
+    if (data.legacyUrl) { r.legacyAlias = data.legacyAlias; r.legacyUrl = data.legacyUrl; }
+    if (data.id) r.d1Id = data.id;
     renderShare(data);
     await copyText(data.url, "通用分享链接已复制");
   } catch (e) {
@@ -473,12 +487,14 @@ function openDetail(r) {
   };
   const shortBlock = r.alias
     ? `<div class="detail-short">
-         <span class="detail-short-label">短链接（发给别人用这个，换网盘链接也不用换它）</span>
+         <span class="detail-short-label">短链接（随机短码，发给别人用这个，换网盘链接也不用换它）</span>
          <div class="detail-short-row">
            <a href="/admin/preview/${esc(r.alias)}" target="_blank" rel="noopener noreferrer">${esc(r.shortUrl)}</a>
            <button class="mini-btn accent" data-act="copy-short" data-id="${esc(r.id)}">复制短链接</button>
            <a class="mini-btn" href="/admin/preview/${esc(r.alias)}" target="_blank" rel="noopener noreferrer">预览 ↗</a>
          </div>
+         ${r.legacyUrl ? `<div class="detail-legacy">旧编号链接（仍可用）：<a href="${esc(r.legacyUrl)}" target="_blank" rel="noopener noreferrer">${esc(r.legacyUrl)}</a>
+           <button class="mini-btn" data-share-copy="${esc(r.legacyUrl)}">复制</button></div>` : ""}
        </div>`
     : `<div class="detail-short">
          <span class="detail-short-label">短链接</span>
@@ -487,13 +503,18 @@ function openDetail(r) {
        </div>`;
   const statCell = (label, v) =>
     `<div class="detail-stat"><span>${label}</span><strong>${esc(v)}</strong></div>`;
-  const countsBlock = `<div class="detail-stats">
-      ${statCell("访问次数", r.views.toLocaleString())}
+  const countsBlock = `<div class="detail-stats-panel" id="detailStatsPanel">
+      <div class="detail-stats-head"><strong>📊 访问数据</strong>
+        <span class="muted tiny" id="detailStatsAt"></span>
+        <button type="button" class="mini-btn" id="detailStatsRefresh">刷新</button></div>
+      <div id="detailStatsBody"><div class="detail-stats">
+      ${statCell("总访问", r.views.toLocaleString())}
+      ${statCell("总打开", r.opens.toLocaleString())}
+      ${statCell("今日打开", r.todayOpens.toLocaleString())}
       ${statCell("打开夸克", r.quarkOpens.toLocaleString())}
       ${statCell("打开百度", r.baiduOpens.toLocaleString())}
-      ${statCell("复制链接", r.copies.toLocaleString())}
-      ${statCell("今日打开", r.todayOpens.toLocaleString())}
       ${statCell("最近打开", r.lastOpenAt ? r.lastOpenAt.slice(0, 16) : "暂无")}
+      </div><p class="muted tiny">正在加载今日 / 昨日 / 近7天 / 近30天 / 最近1小时数据…</p></div>
     </div>`;
   $("#detailBody").innerHTML = `
     ${r.cover ? `<img class="detail-cover" src="${esc(coverSrc(r.cover))}" alt="${esc(r.name)}" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
@@ -509,9 +530,84 @@ function openDetail(r) {
     ${publishBadges(r)}
     ${linkRow("夸克网盘", r.quark)}
     ${linkRow("百度网盘", r.baidu)}
+    <div class="detail-actions">
+      <button class="mini-btn accent" data-act="delivery" data-id="${esc(r.id)}">复制发货文案</button>
+      <button class="mini-btn accent" data-act="share" data-id="${esc(r.id)}">🔗 分享链接</button>
+      ${state.view === "archived"
+        ? `<button class="mini-btn" data-act="restore" data-id="${esc(r.id)}">恢复资源</button>`
+        : `<button class="mini-btn" data-act="edit" data-id="${esc(r.id)}">编辑资源</button>
+           <button class="mini-btn danger-btn" data-act="archive" data-id="${esc(r.id)}">归档资源</button>`}
+    </div>
     <div class="detail-row"><span>链接状态</span><em>${esc(r.linkStatus || "未填写")}</em></div>
     <div class="detail-row"><span>更新时间</span><em>${esc(dateText(r.updatedMs))}</em></div>`;
   $("#detailDialog").showModal();
+  loadDetailStats(r);
+}
+
+/* v1.8 单资源访问数据：总/今日/昨日/近7天/近30天/最近1小时 + 14天小图，
+   弹窗打开期间每 30 秒自动刷新，也可手动刷新。 */
+let detailStatsTimer = null;
+function stopDetailStats() {
+  if (detailStatsTimer) { clearInterval(detailStatsTimer); detailStatsTimer = null; }
+}
+function detailStatsHtml(d) {
+  const cell = (label, v) =>
+    `<div class="detail-stat"><span>${label}</span><strong>${esc(v)}</strong></div>`;
+  const win = (label, w) => cell(label, `访问 ${w.views} · 打开 ${w.opens}`);
+  const max = Math.max(1, ...d.daily.flatMap((x) => [x.views, x.opens]));
+  const bars = d.daily.map((x) => `
+    <div class="mini-bar-col" title="${esc(x.day)} 访问 ${x.views} · 打开 ${x.opens}">
+      <div class="mini-bar-track">
+        <b class="mini-bar-view" style="height:${Math.round(100 * x.views / max)}%"></b>
+        <b class="mini-bar-open" style="height:${Math.round(100 * x.opens / max)}%"></b>
+      </div>
+      <span>${esc(x.day.slice(8))}</span>
+    </div>`).join("");
+  return `<div class="detail-stats">
+      ${win("总计", d.total)}${win("今日", d.today)}${win("昨日", d.yesterday)}
+      ${win("近7天", d.last7)}${win("近30天", d.last30)}${win("最近1小时（实时）", d.lastHour)}
+      ${cell("打开夸克 / 百度", `${d.total.quarkOpens} / ${d.total.baiduOpens}`)}
+      ${cell("复制链接", d.total.copies)}
+      ${cell("最近访问", d.lastViewAt ? d.lastViewAt.slice(5, 16) : "暂无")}
+    </div>
+    <div class="mini-chart">
+      <div class="mini-chart-legend"><span><i style="background:#3557d7"></i>访问</span>
+        <span><i style="background:#f59e0b"></i>打开</span>
+        <span class="muted">近14天（数字为日期）</span></div>
+      <div class="mini-bars">${bars}</div>
+    </div>`;
+}
+async function loadDetailStats(r) {
+  stopDetailStats();
+  const key = r.d1Id || r.resourceId || r.alias;
+  const body = $("#detailStatsBody");
+  if (!key) {
+    if (body) body.innerHTML = `<p class="muted">这个资源还没同步到分享系统，点「同步飞书资源」后就能看到访问数据。</p>`;
+    return;
+  }
+  const refresh = async () => {
+    if (!$("#detailDialog").open || state.detail !== r) { stopDetailStats(); return; }
+    try {
+      const d = await api("pan/resource/" + encodeURIComponent(key) + "/stats");
+      const el = $("#detailStatsBody");
+      if (!el || state.detail !== r) return;
+      el.innerHTML = detailStatsHtml(d);
+      const at = $("#detailStatsAt");
+      if (at) at.textContent = "更新于 " + (d.generatedAt || "").slice(11, 19) + "（北京时间，每30秒自动刷新）";
+      if (d.alias && r.alias !== d.alias) { r.alias = d.alias; r.shortUrl = d.url; }
+      if (d.legacyUrl) { r.legacyAlias = d.legacyAlias; r.legacyUrl = d.legacyUrl; }
+      r.views = d.total.views; r.opens = d.total.opens;
+    } catch (e) {
+      const el = $("#detailStatsBody");
+      if (el && state.detail === r)
+        el.innerHTML = `<p class="muted">访问数据加载失败：${esc(e.message)}（先点「同步飞书资源」再试）</p>`;
+      stopDetailStats();
+    }
+  };
+  const btn = $("#detailStatsRefresh");
+  if (btn) btn.onclick = refresh;
+  await refresh();
+  detailStatsTimer = setInterval(refresh, 30000);
 }
 
 /* ---------- 编辑表单 ---------- */
@@ -706,15 +802,15 @@ document.addEventListener("click", (e) => {
   if (!r) return;
   if (act === "detail") openDetail(r);
   else if (act === "edit") { if ($("#detailDialog").open) $("#detailDialog").close(); openEditor(r); }
-  else if (act === "archive") archiveResource(r);
-  else if (act === "restore") restoreResource(r);
+  else if (act === "archive") { if ($("#detailDialog").open) $("#detailDialog").close(); archiveResource(r); }
+  else if (act === "restore") { if ($("#detailDialog").open) $("#detailDialog").close(); restoreResource(r); }
   else if (act === "open") window.open(r[el.dataset.p], "_blank", "noopener");
   else if (act === "copy") copyText(r[el.dataset.p], "链接已复制");
   else if (act === "delivery") copyText(deliveryText(r), "发货文案已复制");
   else if (act === "share") openShare(r);
   else if (act === "copy-short") copyText(r.shortUrl, "短链接已复制");
   else if (act === "gen-share") openShare(r);
-  else if (act === "stats") { if ($("#detailDialog").open) $("#detailDialog").close(); switchMainTab("pan", "analytics"); }
+  else if (act === "stats") openDetail(r);
   else if (act === "replace") {
     if ($("#detailDialog").open) $("#detailDialog").close();
     openEditor(r, el.dataset.p === "baidu" ? "#fieldBaiduUrl" : "#fieldQuarkUrl");
@@ -758,7 +854,8 @@ $("#refreshBtn").onclick = loadResources;
 $("#addBtn").onclick = () => openEditor();
 $("#resourceForm").addEventListener("submit", saveResource);
 $("#closeDialog").onclick = $("#cancelDialog").onclick = () => $("#resourceDialog").close();
-$("#closeDetail").onclick = () => $("#detailDialog").close();
+$("#closeDetail").onclick = () => { stopDetailStats(); $("#detailDialog").close(); };
+$("#detailDialog").addEventListener("close", stopDetailStats);
 $("#detailEdit").onclick = () => { $("#detailDialog").close(); openEditor(state.detail); };
 $("#detailCopyDelivery").onclick = () => { if (state.detail) copyText(deliveryText(state.detail), "发货文案已复制"); };
 $("#fieldCoverFile").addEventListener("change", (e) => {
@@ -1097,8 +1194,9 @@ async function panEdit(body, id) {
     </div>
     <div class="pan-card">
       <h2>分享短链接</h2>
-      <p class="muted">通用链接：${esc(r.url || "尚未生成")}</p>
+      <p class="muted">通用链接（随机短链）：${esc(r.url || "尚未生成")}</p>
       ${r.url ? panCopyBtn(r.url) : ""}
+      ${r.legacyUrl ? `<p class="muted">旧编号链接（仍可用）：${esc(r.legacyUrl)}</p>${panCopyBtn(r.legacyUrl, "复制旧链接")}` : ""}
       <h3>不同平台的发布链接</h3>
       <p class="muted">在不同平台发布专属链接，就能比较哪个平台带来的访客更多。</p>
       ${r.channels.map((c) => `<div class="detail-row"><span>${esc(c.name)}</span>
@@ -1276,7 +1374,7 @@ function hBars(items, { clickable = false } = {}) {
   const max = Math.max(1, ...items.map((r) => Math.max(r.pv || 0, r.opened || 0)));
   return items.map((r) => `
     <div class="chart-hbar ${clickable && r.id ? "chart-clickable" : ""}"
-      ${clickable && r.id ? `data-top-id="${esc(r.id)}" title="点击去编辑这个资源"` : ""}>
+      ${clickable && r.id ? `data-top-id="${esc(r.id)}" title="点击看这个资源的访问数据"` : ""}>
       <div class="chart-hbar-head"><span>${esc(r.name)}${r.code ? ` <small class="muted">${esc(r.code)}</small>` : ""}</span>
         <span class="muted">访问 ${r.pv || 0} · 打开 ${r.opened || 0}</span></div>
       <div class="chart-hbar-track"><b class="chart-hbar-view" style="width:${Math.round(100 * (r.pv || 0) / max)}%"></b></div>
@@ -1296,7 +1394,7 @@ function simpleBars(items, unit = "次") {
 function douyinPanel(d) {
   const rows = (items) => items.map((r, i) => `
     <div class="pan-rank douyin-rank ${r.id ? "chart-clickable" : ""}"
-      ${r.id ? `data-top-id="${esc(r.id)}" title="点击去编辑这个资源"` : ""}>
+      ${r.id ? `data-top-id="${esc(r.id)}" title="点击看这个资源的访问数据"` : ""}>
       <span><b>${i + 1}. ${esc(r.name)}</b>${r.code ? ` <small class="muted">${esc(r.code)}</small>` : ""}
         <small class="muted douyin-sub">夸克打开 ${r.quarkOpened || 0} · 百度打开 ${r.baiduOpened || 0} · 复制 ${r.copied || 0}</small></span>
       <span>${r.pv || 0}</span><span>${r.opened || 0}</span>
@@ -1328,7 +1426,7 @@ async function panAnalytics(body, days = 7) {
     <div class="pan-analytics-grid chart-grid-2">
       <div class="pan-card"><h2>发布渠道占比</h2>${channelDonut(d.channels)}</div>
       <div class="pan-card"><h2>热门资源</h2>
-        <p class="muted chart-note">蓝条 = 访问，橙条 = 打开网盘；点资源可去编辑</p>
+        <p class="muted chart-note">蓝条 = 访问，橙条 = 打开网盘；点资源看它的访问数据</p>
         ${hBars(d.top, { clickable: true })}</div>
       <div class="pan-card"><h2>网盘打开分布</h2>${simpleBars(d.panOpens)}</div>
       <div class="pan-card"><h2>访客设备 / 打开环境</h2>${simpleBars(d.devices)}</div>
@@ -1337,7 +1435,11 @@ async function panAnalytics(body, days = 7) {
     b.onclick = () => panAnalytics(body, Number(b.dataset.panDays)).catch((e) => toast(e.message));
   });
   body.querySelectorAll("[data-top-id]").forEach((el) => {
-    el.onclick = () => switchMainTab("pan", "edit", el.dataset.topId);
+    el.onclick = () => {
+      const r = state.statsBase.find((x) => x.d1Id === el.dataset.topId);
+      if (r) { switchMainTab("resources"); openDetail(r); }
+      else switchMainTab("pan", "edit", el.dataset.topId);
+    };
   });
   const tip = body.querySelector("#chartTip");
   body.querySelectorAll(".chart-dot").forEach((dot) => {
