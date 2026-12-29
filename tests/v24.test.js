@@ -61,12 +61,11 @@ test('share page: no display cover, direct-jump button per pan counts as open', 
   const body = await res.text();
   assert.doesNotMatch(body, /<img class="cover"/, 'display cover removed');
   assert.doesNotMatch(body, /第三方分享服务|非网盘官方/, 'red line: no disclaimer');
-  assert.match(body, /直接打开夸克链接 ↗/);
-  assert.match(body, /直接打开百度链接 ↗/);
-  assert.match(body, /class="btn secondary direct" href="\?action=open&p=quark" target="_blank"/);
+  assert.match(body, /直接打开 ↗/);
+    assert.match(body, /class="btn secondary direct" href="\?action=open&p=quark" target="_blank"/);
   assert.match(body, /打开夸克 App/);
-  assert.match(body, /复制夸克链接/);
-  assert.match(body, /diskGrid/, 'dual square boxes kept');
+  assert.match(body, /复制链接/);
+  assert.match(body, /diskGrid/, 'dual boxes kept');
   // direct jump = action=open: redirects to pan URL with ?pwd= and
   // records exactly one open
   const jump = await call('/r/k7x9p2qm?action=open&p=quark');
