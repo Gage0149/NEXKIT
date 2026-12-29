@@ -22,7 +22,7 @@ button.chip-btn:hover{background:#e3e9ff;color:var(--blue)}
 .mini-btn.accent{background:var(--blue2);border-color:#d3dbff;color:var(--blue)}
 .load-more-wrap{display:flex;justify-content:center;padding:20px 0 8px}
 .detail-modal{padding:25px}
-.detail-cover{width:100%;max-height:320px;object-fit:cover;border-radius:12px;margin-bottom:14px}
+.detail-cover{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px;margin-bottom:14px;background:#e8edf7}
 .detail-desc{white-space:pre-wrap;color:#3d4a63;line-height:1.7;margin:12px 0}
 .detail-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid #f0f2f6;font-size:12px}
 .detail-row>span{width:76px;flex-shrink:0;color:var(--muted);font-weight:650}
@@ -368,8 +368,12 @@ button.tag-chip:hover{border-color:#7d9bf0;background:#e3e9ff}
 /* 根因：.wide 只对 label 生效，标签是 div.wide，所以只占半宽 */
 .form-grid>.wide{grid-column:1/-1}
 @media(max-width:720px){.form-grid>.wide{grid-column:auto}}
-.category-field{display:flex;flex-direction:column;gap:8px;font-size:13px;font-weight:650;color:#3d4a63}
-.category-chips{display:flex;flex-wrap:wrap;gap:7px;border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:#fff;box-sizing:border-box;width:100%}
+/* v2.4 网盘链接状态多选 chips + 封面拖拽/粘贴区 */
+.link-status-field,.cover-field{display:flex;flex-direction:column;gap:8px;font-size:13px;font-weight:650;color:#3d4a63}
+.status-chips{display:flex;flex-wrap:wrap;gap:7px;border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:#fff;box-sizing:border-box;width:100%}
+.cover-drop{display:flex;flex-direction:column;gap:8px;border:1.5px dashed #c9d6f5;border-radius:12px;padding:14px;background:#f8faff;box-sizing:border-box;width:100%}
+.cover-drop.drag-over{border-color:var(--blue);background:#eef3ff;box-shadow:0 0 0 3px #dbe6ff}
+.cover-drop input[type=file]{font:inherit;font-weight:400}
 .tag-picker,.tag-picker-field{width:100%;box-sizing:border-box}
 html.modal-open{overflow:hidden}
 body.modal-open{overflow:hidden;position:fixed;left:0;right:0;width:100%}

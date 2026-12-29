@@ -183,7 +183,7 @@ test('strict Feishu: unknown tag + status select + hyperlink + formula code, cor
     assert.ok(!('资源编号' in saved), 'formula code dropped by bisect');
     assert.ok(!('网盘链接状态' in saved), 'bad link-status dropped by bisect');
     assert.ok(data.skipped_fields.some((s) => s.includes('妆造')));
-    assert.ok(data.skipped_fields.includes('网盘链接状态'));
+    assert.ok(data.skipped_fields.some((x) => x.includes('网盘链接状态')), 'link-status skip reported with values (v2.4)');
     assert.ok(data.skipped_fields.includes('资源编号'));
     assert.ok(data.feishu_error.code, 'feishu error code reported');
     assert.match(data.sync_warning, /已保存/);
@@ -232,16 +232,10 @@ test('total Feishu rejection: error carries code + attempts note', async () => {
   } finally { globalThis.fetch = realFetch; }
 });
 
-test('category chips + full-width tag field + hard scroll lock hooks', () => {
+test('full-width tag field + hard scroll lock hooks (category select: v2.4)', () => {
   const html = read('public/index.html');
-  assert.match(html, /id="categoryChips"/);
-  assert.match(html, /<input type="hidden" id="fieldCategory"/);
-  assert.doesNotMatch(html, /<select id="fieldCategory">/);
   assert.match(html, /class="wide tag-field"/);
-  assert.match(html, /class="wide category-field"/);
   const app = read('public/assets/app.js');
-  assert.match(app, /function renderCategoryChips/);
-  assert.match(app, /data-category-chip/);
   assert.match(app, /skipped_fields/);
   assert.match(app, /飞书错误码/);
   assert.match(app, /position:fixed|modal-open/);
@@ -250,7 +244,6 @@ test('category chips + full-width tag field + hard scroll lock hooks', () => {
   assert.match(app, /lockedScrollY/);
   const css = read('public/assets/style.css');
   assert.match(css, /\.form-grid>\.wide\{grid-column:1\/-1\}/);
-  assert.match(css, /\.category-chips\{[^}]*flex-wrap:wrap/);
   assert.match(css, /body\.modal-open\{overflow:hidden;position:fixed/);
   assert.match(css, /html\.modal-open\{overflow:hidden\}/);
 });

@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#101827">
   <title>NEXKIT · 资源管理</title>
-  <link rel="icon" href="/assets/favicon.png?v=2.3.0" type="image/png">
-  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2.3.0">
-  <link rel="stylesheet" href="/assets/style.css?v=2.3.0">
+  <link rel="icon" href="/assets/favicon.png?v=2.4.0" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2.4.0">
+  <link rel="stylesheet" href="/assets/style.css?v=2.4.0">
 </head>
 <body>
   <div id="appView" class="app hidden">
     <header class="menubar">
-      <div class="brand"><img class="brand-logo" src="/assets/logo.png?v=2.3.0" alt="NEXKIT logo" width="36" height="36"><span>NEXKIT</span></div>
+      <div class="brand"><img class="brand-logo" src="/assets/logo.png?v=2.4.0" alt="NEXKIT logo" width="36" height="36"><span>NEXKIT</span></div>
       <nav class="menu-nav" aria-label="主菜单">
         <button class="nav-item active" data-main-tab="resources"><span>▦</span> 资源管理</button>
         <button class="nav-item" data-main-tab="pan"><span>🔗</span> 分享与统计</button>
@@ -113,6 +113,7 @@
     </div>
     <div id="detailBody"></div>
     <div class="modal-actions">
+      <button type="button" class="btn ghost" id="detailCopyPromo">复制文案</button>
       <button type="button" class="btn ghost" id="detailCopyDelivery">复制发货文案</button>
       <button type="button" class="btn primary" id="detailEdit">编辑资源</button>
     </div>
@@ -126,11 +127,7 @@
       <div class="form-grid">
         <label class="wide"><span class="field-label">资源编号 <em class="req" aria-hidden="true">*</em></span><input id="fieldResourceId" required maxlength="40" placeholder="例如 VES-00015"></label>
         <label class="wide"><span class="field-label">资源名称 <em class="req" aria-hidden="true">*</em></span><input id="fieldName" required maxlength="200" placeholder="输入资源名称"></label>
-        <div class="wide category-field">
-          <span class="field-label">资源分类（单选）</span>
-          <input type="hidden" id="fieldCategory" value="">
-          <div class="category-chips" id="categoryChips" role="radiogroup" aria-label="资源分类"></div>
-        </div>
+        <label class="wide"><span class="field-label">资源分类（单选）</span><select id="fieldCategory"><option value="">未分类</option></select></label>
         <div class="wide tag-field">
           <span class="field-label">标签（多选）</span>
           <div class="tag-picker" id="tagPicker">
@@ -149,9 +146,18 @@
         <p class="wide form-note hidden" id="editorShortLink"></p>
         <label class="wide">夸克网盘链接（超链接）<input id="fieldQuarkUrl" type="url" placeholder="https://pan.quark.cn/..."><small class="field-hint">链接失效时在这里换新链接，保存后短链接不变，访客打开原来的短链就能拿到新链接。</small></label>
         <label class="wide">百度网盘链接（超链接）<input id="fieldBaiduUrl" type="url" placeholder="https://pan.baidu.com/..."><small class="field-hint">链接失效时在这里换新链接，保存后短链接不变，访客打开原来的短链就能拿到新链接。</small></label>
-        <label class="wide">网盘链接状态<input id="fieldLinkStatus" maxlength="200" placeholder="例如：夸克正常，百度待检查"></label>
-        <label class="wide">封面图片<input id="fieldCoverFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
-        <div class="wide cover-preview-wrap hidden" id="coverPreviewWrap"><img id="coverPreview" alt="封面预览"><span id="coverPreviewHint" class="muted tiny"></span></div>
+        <div class="wide link-status-field">
+          <span class="field-label">网盘链接状态（多选）</span>
+          <div class="status-chips" id="linkStatusChips" role="group" aria-label="网盘链接状态"></div>
+        </div>
+        <div class="wide cover-field">
+          <span class="field-label">封面图片</span>
+          <div class="cover-drop" id="coverDropZone">
+            <input id="fieldCoverFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+            <small class="field-hint">可点击选择、拖拽或 Ctrl+V 粘贴图片到这里（粘贴时先点一下弹窗空白处，别在输入框里粘）</small>
+            <div class="cover-preview-wrap hidden" id="coverPreviewWrap"><img id="coverPreview" alt="封面预览"><span id="coverPreviewHint" class="muted tiny"></span></div>
+          </div>
+        </div>
         <label class="wide checkbox-label hidden" id="clearCoverWrap"><input id="fieldClearCover" type="checkbox"> 保存时清空现有封面</label>
         <label>小红书发布状态<select id="fieldXhs"><option value="">未设置</option><option>🟢已发布</option><option>🟠未发布</option></select></label>
         <label>闲鱼发布状态<select id="fieldXianyu"><option value="">未设置</option><option>🟢已发布</option><option>🟠未发布</option></select></label>
@@ -172,6 +178,6 @@
     <div class="modal-actions"><button type="button" class="btn ghost" id="closeShare2">关闭</button></div>
   </dialog>
   <div id="toast" class="toast" role="status"></div>
-  <script src="/assets/app.js?v=2.3.0" defer></script>
+  <script src="/assets/app.js?v=2.4.0" defer></script>
 </body>
 </html>

@@ -31,7 +31,7 @@ const MERGE_COLUMNS = [
 async function diagnostics(env) {
   const out = {
     ok: true,
-    version: '2.3.0',
+    version: '2.4.0',
     env: {
       FEISHU_APP_ID: Boolean(env.FEISHU_APP_ID),
       FEISHU_APP_SECRET: Boolean(env.FEISHU_APP_SECRET),
@@ -211,6 +211,38 @@ async function writeRecord(env, method, path, fields) {
           delete out[key];
           skipped.push(FIELD_LABELS[key] || key);
           notes.push(`飞书表格里没有「${key}」字段，这一项未写入`);
+        }
+      }
+    }
+    // v2.4 网盘链接状态在后台是多选 chips，提交为「，」拼接文本
+    // （与历史文本格式兼容）。若飞书里该字段其实是多选/单选，
+    // 按真实类型转换：多选写选项数组，单选写第一个匹配选项；
+    // 匹配不上的值跳过并提示，不整单失败。
+    if (typeof out['网盘链接状态'] === 'string' && Array.isArray(meta.fields)) {
+      const f = meta.fields.find((x) => x.name === '网盘链接状态');
+      const ui = String(f?.ui_type || '');
+      const isMulti = f?.type === 4 || /multi/i.test(ui);
+      const isSingle = f?.type === 3 || /single/i.test(ui);
+      if (f && (isMulti || isSingle)) {
+        const options = (f.options || []).map((o) => o.name).filter(Boolean);
+        const values = out['网盘链接状态'].split(/[,，、;；\s]+/)
+          .map((s) => s.trim()).filter(Boolean);
+        const kept = [];
+        const dropped = [];
+        for (const v of values) {
+          const hit = options.length ? matchOption(options, v) : v;
+          if (hit) { if (!kept.includes(hit)) kept.push(hit); }
+          else dropped.push(v);
+        }
+        if (isMulti) out['网盘链接状态'] = kept.length ? kept : null;
+        else if (kept.length) out['网盘链接状态'] = kept[0];
+        else delete out['网盘链接状态'];
+        const notWritten = isSingle ? [...dropped, ...kept.slice(1)] : dropped;
+        if (notWritten.length) {
+          skipped.push(`网盘链接状态「${notWritten.join('、')}」`);
+          notes.push(
+            `网盘链接状态「${notWritten.join('、')}」不在飞书该字段选项中` +
+            (isSingle ? '（或单选只能保留一个）' : '') + '，未能写入');
         }
       }
     }

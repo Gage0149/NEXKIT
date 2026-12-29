@@ -197,8 +197,8 @@ test('cover proxy: cache headers + Cache API hit on second view', async () => {
   }
 });
 
-test('share page cover is eager with dimensions', () => {
+test('share page has no display cover image (v2.4)', () => {
   const pub = read('src/public.js');
-  assert.match(pub, /loading="eager" fetchpriority="high"/);
-  assert.match(pub, /width="1200" height="510"/);
+  assert.doesNotMatch(pub, /<img class="cover"/);
+  assert.match(pub, /og:image/, 'link-preview image kept');
 });

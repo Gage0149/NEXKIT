@@ -22,6 +22,8 @@ const state = {
   feishuTagOptions: null, // /api/meta 返回的飞书标签选项；null=未取到
   feishuCategoryOptions: null, // /api/meta 返回的飞书分类选项；null=未取到
   selectedTags: [],     // 编辑表单当前选中的标签
+  selectedLinkStatus: [], // 编辑表单网盘链接状态（多选 chips）
+  pendingCoverFile: null, // 选择/拖拽/粘贴待上传的封面文件
   mainTab: "resources", // resources | pan | settings | usage（单页后台）
   panTab: "home",       // home | create | resources | bulk | analytics | edit
   panEditId: "",
@@ -117,7 +119,7 @@ async function compressCover(file) {
   try {
     if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size < 300 * 1024) return file;
     const bmp = await createImageBitmap(file);
-    const scale = Math.min(1, 1200 / bmp.width);
+    const scale = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
     if (scale === 1 && file.type === "image/jpeg") return file;
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(bmp.width * scale);
@@ -125,7 +127,8 @@ async function compressCover(file) {
     canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.82));
     if (!blob || blob.size >= file.size) return file;
-    return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
+    const base = (file.name || "cover").replace(/\.\w+$/, "") || "cover";
+    return new File([blob], base + ".jpg", { type: "image/jpeg" });
   } catch { return file; }
 }
 function toMs(v) {
@@ -238,42 +241,79 @@ function deriveOptions() {
   renderTagOptions();
   fillCategorySelect($("#fieldCategory").value);
 }
-/* v2.3 分类改横排 chips（与标签同款样式）：单选，点已选中的取消
-   回到未分类。值仍存 #fieldCategory 隐藏域，保存组装不变。 */
+/* v2.4 分类回到下拉选框（Carter 要求）；标签仍是选择面板。
+   选项来自飞书单选字段；当前值不在选项里时也列出来并标注，
+   保存时由后端校验跳过并提示，不会整单失败。 */
 function fillCategorySelect(current = "") {
-  $("#fieldCategory").value = current || "";
-  renderCategoryChips();
-}
-function renderCategoryChips() {
-  const box = $("#categoryChips");
-  if (!box) return;
-  const current = $("#fieldCategory").value;
+  const sel = $("#fieldCategory");
+  if (!sel) return;
   const opts = [...state.categoryOptions];
   if (current && !opts.includes(current)) opts.push(current);
-  const chip = (value, label, unknown = false) =>
-    `<button type="button" class="tag-chip${current === value ? " selected" : ""}${unknown ? " unknown" : ""}"` +
-    ` data-category-chip="${esc(value)}" role="radio" aria-checked="${current === value}"` +
-    (unknown ? ` title="飞书「资源分类」字段里没有这个选项，保存时会被跳过"` : "") +
-    `>${current === value ? "✓ " : ""}${esc(label)}</button>`;
-  box.innerHTML = chip("", "未分类") + opts.map((c) =>
-    chip(c, c, Boolean(state.feishuCategoryOptions &&
-      !state.feishuCategoryOptions.includes(c)))).join("");
+  sel.innerHTML = `<option value="">未分类</option>` + opts.map((c) => {
+    const unknown = state.feishuCategoryOptions &&
+      !state.feishuCategoryOptions.includes(c);
+    return `<option value="${esc(c)}"${c === current ? " selected" : ""}>` +
+      `${esc(c)}${unknown ? "（飞书无此选项）" : ""}</option>`;
+  }).join("");
+  sel.value = current || "";
 }
-function setupCategoryChips() {
-  const box = $("#categoryChips");
+
+/* ---------- 网盘链接状态多选 chips ----------
+   飞书里该字段是文本（历史值如「夸克正常，百度待检查」），
+   保存仍按「，」拼接成文本，与旧数据格式兼容；若表格里其实
+   是单选/多选字段，后端会按真实字段类型转换写入。 */
+const LINK_STATUS_OPTIONS = [
+  "夸克正常", "百度正常", "夸克失效", "百度失效", "夸克待检查", "百度待检查",
+];
+function parseLinkStatus(value) {
+  const raw = String(value || "").replace(/[🟢🟠🔴✅⚠️]/g, " ").trim();
+  if (!raw) return [];
+  const parts = raw.split(/[,，、;；\s]+/).map((s) => s.trim()).filter(Boolean);
+  if (parts.length > 1 || LINK_STATUS_OPTIONS.includes(parts[0])) return parts;
+  // 多选字段读回时可能无分隔拼接（如「夸克正常百度正常」）：
+  // 按已知选项逐个摘出来，剩下的保留为未知项不丢失。
+  const found = [];
+  let rest = parts[0] || "";
+  for (const opt of LINK_STATUS_OPTIONS) {
+    if (rest.includes(opt)) { found.push(opt); rest = rest.replace(opt, ""); }
+  }
+  if (rest.trim()) found.push(rest.trim());
+  return found.length ? found : parts;
+}
+function renderLinkStatusChips() {
+  const box = $("#linkStatusChips");
+  if (!box) return;
+  const opts = [...LINK_STATUS_OPTIONS];
+  for (const v of state.selectedLinkStatus)
+    if (!opts.includes(v)) opts.push(v);
+  box.innerHTML = opts.map((v) => {
+    const selected = state.selectedLinkStatus.includes(v);
+    const unknown = !LINK_STATUS_OPTIONS.includes(v);
+    return `<button type="button" class="tag-chip${selected ? " selected" : ""}${unknown ? " unknown" : ""}"` +
+      ` data-link-status-chip="${esc(v)}" aria-pressed="${selected}"` +
+      (unknown ? ` title="历史填写的状态，点一下取消"` : "") +
+      `>${selected ? "✓ " : ""}${esc(v)}</button>`;
+  }).join("");
+}
+function setLinkStatus(value) {
+  state.selectedLinkStatus = parseLinkStatus(value);
+  renderLinkStatusChips();
+}
+function setupLinkStatusChips() {
+  const box = $("#linkStatusChips");
   if (!box) return;
   box.addEventListener("click", (e) => {
-    const chip = e.target.closest("[data-category-chip]");
+    const chip = e.target.closest("[data-link-status-chip]");
     if (!chip) return;
-    const value = chip.dataset.categoryChip;
-    // 点已选中的分类 = 取消，回到未分类
-    $("#fieldCategory").value =
-      value && $("#fieldCategory").value === value ? "" : value;
+    const value = chip.dataset.linkStatusChip;
+    state.selectedLinkStatus = state.selectedLinkStatus.includes(value)
+      ? state.selectedLinkStatus.filter((v) => v !== value)
+      : [...state.selectedLinkStatus, value];
     state.formDirty = true;
-    renderCategoryChips();
+    renderLinkStatusChips();
   });
 }
-setupCategoryChips();
+setupLinkStatusChips();
 
 /* ---------- 分类导航（只显示真实存在的分类 + 数量） ---------- */
 function renderCategories() {
@@ -466,6 +506,16 @@ function deliveryText(r) {
   if (r.baidu) lines.push(`百度网盘：${r.baidu}`);
   return lines.join("\n");
 }
+/* v2.4 复制文案（发帖用，与发货文案分开）：标题 + 简介 + 随机
+   短链接，粘贴到小红书/X 等平台就能直接发布。shareUrl 可传入
+   分享弹窗刚生成的通用链接，保证用的是最新随机短链。 */
+function promoText(r, shareUrl = "") {
+  const lines = [r.name || "资源"];
+  if (r.description) lines.push("", r.description);
+  const url = shareUrl || r.shortUrl || r.legacyUrl || "";
+  if (url) lines.push("", `获取链接：${url}`);
+  return lines.join("\n");
+}
 const findRes = (id) => state.resources.find((r) => r.id === id) || state.statsBase.find((r) => r.id === id);
 
 /* ---------- 分享链接 / 同步飞书（合并版新增） ---------- */
@@ -480,11 +530,16 @@ async function openShare(r) {
           ? `<small class="share-hint">用这个链接发抖音，后台能看到打开数据</small>` : ""}</span>
          <a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>
          <button class="mini-btn" data-share-copy="${esc(url)}">复制</button></div>` : "";
+    state.sharePromo = { resource: r, url: data.url };
     $("#shareBody").innerHTML =
       (data.enabled ? "" : `<p class="error">注意：这个资源当前处于停用/归档状态，访客打开会看到“暂时无法访问”。</p>`) +
       row("通用链接（随机短链）", data.url) +
       (data.legacyUrl ? row("旧编号链接（仍可用）", data.legacyUrl) : "") +
       Object.entries(data.channels || {}).map(([ch, url]) => row(ch, url)).join("") +
+      `<div class="detail-actions">
+         <button class="mini-btn accent" data-share-promo="1">复制文案（标题+简介+短链接）</button>
+         <button class="mini-btn accent" data-act="delivery" data-id="${esc(r.id)}">复制发货文案</button>
+       </div>` +
       (data.warning ? `<p class="form-note">${esc(data.warning)}</p>` : "");
   };
   // Open instantly; cached results render immediately on repeat clicks.
@@ -596,6 +651,7 @@ function openDetail(r) {
     ${linkRow("夸克网盘", r.quark)}
     ${linkRow("百度网盘", r.baidu)}
     <div class="detail-actions">
+      <button class="mini-btn accent" data-act="promo" data-id="${esc(r.id)}">复制文案</button>
       <button class="mini-btn accent" data-act="delivery" data-id="${esc(r.id)}">复制发货文案</button>
       <button class="mini-btn accent" data-act="share" data-id="${esc(r.id)}">🔗 分享链接</button>
       ${state.view === "archived"
@@ -684,6 +740,63 @@ function setCoverPreview(src, hint) {
     wrap.classList.remove("hidden");
   } else wrap.classList.add("hidden");
 }
+/* v2.4 封面三种来路统一入口：点击选择 / 拖拽 / Ctrl+V 粘贴。
+   文件先存 state.pendingCoverFile 并预览，保存时走同一条
+   compressCover（最长边 1200px JPEG）上传路径。 */
+function setCoverFile(file, sourceLabel) {
+  if (!file) return false;
+  if (!/^image\//.test(file.type || "")) {
+    toast("封面只能用图片文件");
+    return false;
+  }
+  if (file.size > 20 * 1024 * 1024) {
+    $("#formError").textContent = "封面图片超过 20 MB，请选择较小的图片";
+    return false;
+  }
+  state.pendingCoverFile = file;
+  state.formDirty = true;
+  $("#fieldClearCover").checked = false;
+  setCoverPreview(URL.createObjectURL(file),
+    `新封面预览（${sourceLabel}，保存后上传）`);
+  return true;
+}
+function setupCoverPasteDrop() {
+  const zone = $("#coverDropZone");
+  const dlg = $("#resourceDialog");
+  if (!zone || !dlg) return;
+  // Ctrl+V 粘贴：只在编辑弹窗打开、剪贴板里有图片、且焦点不在
+  // 输入框/文本域里时接管，绝不劫持正常文本粘贴。
+  document.addEventListener("paste", (e) => {
+    if (!dlg.open) return;
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" ||
+        t.tagName === "SELECT" || t.isContentEditable)) return;
+    const file = [...(e.clipboardData?.files || [])]
+      .find((f) => /^image\//.test(f.type || ""));
+    if (!file) return;
+    e.preventDefault();
+    if (setCoverFile(file, "粘贴")) toast("封面已粘贴，保存后上传");
+  });
+  for (const ev of ["dragenter", "dragover"]) {
+    zone.addEventListener(ev, (e) => {
+      e.preventDefault();
+      zone.classList.add("drag-over");
+    });
+  }
+  for (const ev of ["dragleave", "drop"]) {
+    zone.addEventListener(ev, (e) => {
+      e.preventDefault();
+      zone.classList.remove("drag-over");
+    });
+  }
+  zone.addEventListener("drop", (e) => {
+    const file = [...(e.dataTransfer?.files || [])]
+      .find((f) => /^image\//.test(f.type || ""));
+    if (file && setCoverFile(file, "拖拽")) toast("封面已添加，保存后上传");
+    else if (!file) toast("请拖图片文件进来");
+  });
+}
+setupCoverPasteDrop();
 /* 新增时自动生成下一个编号：取现有编号里最常见的前缀，
    按该前缀最大数字后缀 +1，保留补零宽度（如 VES-00018 → VES-00019）。 */
 function nextResourceCode(codes) {
@@ -714,12 +827,13 @@ function openEditor(r = null, focusField = "") {
   closeTagPanel();
   $("#fieldQuarkUrl").value = r?.quark || "";
   $("#fieldBaiduUrl").value = r?.baidu || "";
-  $("#fieldLinkStatus").value = r?.linkStatus || "";
+  setLinkStatus(r?.linkStatus || "");
   $("#fieldDescription").value = r?.description || "";
   $("#fieldXhs").value = r?.xhs || "";
   $("#fieldXianyu").value = r?.xianyu || "";
   $("#fieldTwitter").value = r?.twitter || "";
   $("#fieldCoverFile").value = "";
+  state.pendingCoverFile = null;
   $("#fieldClearCover").checked = false;
   $("#clearCoverWrap").classList.toggle("hidden", !(r && r.cover));
   setCoverPreview(r?.cover ? coverSrc(r.cover) : "", r?.cover ? "当前封面" : "");
@@ -753,7 +867,7 @@ async function saveResource(e) {
     "资源简介": $("#fieldDescription").value.trim(),
     "夸克网盘链接": quark ? { link: quark, text: quark } : "",
     "百度网盘链接": baidu ? { link: baidu, text: baidu } : "",
-    "网盘链接状态": $("#fieldLinkStatus").value.trim(),
+    "网盘链接状态": state.selectedLinkStatus.join("，"),
     "🍠小红书": $("#fieldXhs").value,
     "🐟咸鱼": $("#fieldXianyu").value,
     "✖︎ Twitter": $("#fieldTwitter").value,
@@ -762,7 +876,7 @@ async function saveResource(e) {
   for (const [label, url] of [["夸克网盘链接", quark], ["百度网盘链接", baidu]]) {
     if (url && !/^https?:\/\//i.test(url)) { $("#formError").textContent = label + "必须以 http:// 或 https:// 开头"; return; }
   }
-  const file = $("#fieldCoverFile").files[0];
+  const file = state.pendingCoverFile || $("#fieldCoverFile").files[0];
   if (file && file.size > 20 * 1024 * 1024) { $("#formError").textContent = "封面图片超过 20 MB，请选择较小的图片"; return; }
   // 编号查重（新增时；编辑时编号锁定）
   if (!r && [...state.statsBase, ...state.resources].some((x) => x.resourceId === resourceId)) {
@@ -872,6 +986,11 @@ function resetLimitAndRender() { state.limit = PAGE_SIZE; render(); writeUrlStat
 /* ---------- 事件 ---------- */
 document.addEventListener("click", (e) => {
   const copyBtn = e.target.closest("[data-share-copy]");
+  if (e.target.closest("[data-share-promo]") && state.sharePromo) {
+    copyText(promoText(state.sharePromo.resource, state.sharePromo.url),
+      "文案已复制，可直接粘贴发布");
+    return;
+  }
   const gotoTab = e.target.closest("[data-goto-tab]");
   if (gotoTab) { switchMainTab(gotoTab.dataset.gotoTab); return; }
   if (copyBtn) { copyText(copyBtn.dataset.shareCopy, "链接已复制"); return; }
@@ -888,6 +1007,7 @@ document.addEventListener("click", (e) => {
   else if (act === "open") window.open(r[el.dataset.p], "_blank", "noopener");
   else if (act === "copy") copyText(r[el.dataset.p], "链接已复制");
   else if (act === "delivery") copyText(deliveryText(r), "发货文案已复制");
+  else if (act === "promo") copyText(promoText(r), "文案已复制，可直接粘贴发布");
   else if (act === "share") openShare(r);
   else if (act === "copy-short") copyText(r.shortUrl, "短链接已复制");
   else if (act === "gen-share") openShare(r);
@@ -940,9 +1060,9 @@ $("#detailDialog").addEventListener("close", stopDetailStats);
 $("#detailEdit").onclick = () => { $("#detailDialog").close(); openEditor(state.detail); };
 $("#detailCopyDelivery").onclick = () => { if (state.detail) copyText(deliveryText(state.detail), "发货文案已复制"); };
 $("#fieldCoverFile").addEventListener("change", (e) => {
-  const file = e.target.files[0];
-  if (file) setCoverPreview(URL.createObjectURL(file), "新封面预览（保存后上传）");
+  setCoverFile(e.target.files[0], "选择文件");
 });
+$("#detailCopyPromo").onclick = () => { if (state.detail) copyText(promoText(state.detail), "文案已复制，可直接粘贴发布"); };
 let searchTimer;
 $("#searchInput").addEventListener("input", () => {
   clearTimeout(searchTimer);
