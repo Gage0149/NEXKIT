@@ -31,7 +31,6 @@ test('logo assets exist and are referenced everywhere', () => {
   assert.match(index, /rel="icon" href="\/assets\/favicon\.png"/);
   assert.match(read('src/login.js'), /src="\/assets\/logo\.png"/);
   assert.match(read('src/login.js'), /rel="icon" href="\/assets\/favicon\.png"/);
-  assert.match(read('src/admin-pan.js'), /src="\/assets\/logo\.png"/);
   assert.match(read('src/public.js'), /src="\/assets\/logo\.png"/);
   assert.match(read('src/common.js'), /\/assets\/favicon\.png/);
 });
@@ -52,8 +51,10 @@ test('admin resource page uses top menu bar, no sidebar', () => {
   assert.match(css, /#categoryNav\{display:flex/);
 });
 
-test('admin/pan uses top menu bar, no sidebar', () => {
-  const pan = read('src/admin-pan.js');
-  assert.match(pan, /class="topMenu"/);
-  assert.doesNotMatch(pan, /class="sidebar"/);
+test('single-page admin: pan/settings are tabs in /admin SPA', () => {
+  const index = read('public/index.html');
+  assert.match(index, /data-main-tab="pan"/);
+  assert.match(index, /data-main-tab="settings"/);
+  assert.doesNotMatch(index, /href="\/admin\/pan/);
+  assert.doesNotMatch(index, /class="sidebar"/);
 });

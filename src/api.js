@@ -13,6 +13,7 @@ import {
 } from './feishu.js';
 import { syncAll, syncOneByRecordId, ensureShare } from './sync.js';
 import { first, query } from './data.js';
+import { panApi } from './pan-api.js';
 
 const MERGE_COLUMNS = [
   'code', 'feishu_record_id', 'category', 'tags', 'description',
@@ -29,7 +30,7 @@ const MERGE_COLUMNS = [
 async function diagnostics(env) {
   const out = {
     ok: true,
-    version: '1.4.0',
+    version: '1.5.0',
     env: {
       FEISHU_APP_ID: Boolean(env.FEISHU_APP_ID),
       FEISHU_APP_SECRET: Boolean(env.FEISHU_APP_SECRET),
@@ -203,6 +204,10 @@ export async function apiHandler(req, env, url, ctx = null) {
       return json({ error: e.message || '生成分享链接失败' }, 502);
     }
   }
+
+  /* ----- single-page admin: share/stats/settings JSON API ----- */
+  if (path === 'pan' || path.startsWith('pan/'))
+    return panApi(req, env, url, readJson);
 
   /* ----- admin cover proxy (browser never sees Feishu credentials) ----- */
   const coverMatch = path.match(/^covers\/([A-Za-z0-9_-]+)$/);

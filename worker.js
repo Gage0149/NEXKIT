@@ -1,7 +1,7 @@
 // NEXKIT merged worker: one Worker, one admin, one login.
 //
 //   /admin                 resource manager UI (static assets, Feishu-backed)
-//   /admin/pan             share management / stats / settings (Pan admin)
+//   /admin/pan*            legacy Pan admin URLs -> 303 to /admin#pan tabs
 //   /admin/login|logout    unified session login
 //   /admin/preview/:alias  authenticated share-page preview (not counted)
 //   /api/*                 Feishu CRUD + /api/sync + /api/share
@@ -14,7 +14,6 @@
 import { login, logout } from './src/login.js';
 import { html, json, authorized, headers } from './src/common.js';
 import { first } from './src/data.js';
-import { admin } from './src/admin-pan.js';
 import { landing } from './src/public.js';
 import { apiHandler } from './src/api.js';
 import { coverResponse } from './src/feishu.js';
@@ -73,8 +72,19 @@ export default {
           target.searchParams.set('preview', '1');
           return await landing(req, env, ctx, target);
         }
-        if (path === '/admin/pan' || path.startsWith('/admin/pan/'))
-          return await admin(req, env, u);
+        if (path === '/admin/pan' || path.startsWith('/admin/pan/')) {
+          // One-page admin: legacy Pan URLs land on the matching SPA tab.
+          const tab = u.searchParams.get('tab') || '';
+          const editId = u.searchParams.get('id') || '';
+          const hash = tab === 'settings' ? '#settings'
+            : tab === 'analytics' ? '#stats'
+            : tab === 'edit' && editId ? '#pan-edit:' + encodeURIComponent(editId)
+            : tab === 'create' ? '#pan-create'
+            : tab === 'bulk' ? '#pan-bulk'
+            : tab === 'resources' ? '#pan-resources' : '#pan';
+          return new Response(null,
+            { status: 303, headers: { ...headers, Location: '/admin' + hash } });
+        }
         if (path === '/admin') {
           // Resource-manager SPA from static assets.
           if (env.ASSETS)

@@ -175,9 +175,13 @@ test('fresh install: schema.sql alone on empty D1 runs core flows', async () => 
     const home = await call('/admin', { headers: { Cookie: cookie } });
     assert.equal(home.status, 200);
     const pan = await call('/admin/pan', { headers: { Cookie: cookie } });
-    assert.equal(pan.status, 200);
+    assert.equal(pan.status, 303);
+    assert.equal(pan.headers.get('location'), '/admin#pan');
     const analytics = await call('/admin/pan?tab=analytics', { headers: { Cookie: cookie } });
-    assert.equal(analytics.status, 200);
+    assert.equal(analytics.status, 303);
+    assert.equal(analytics.headers.get('location'), '/admin#stats');
+    const overview = await call('/api/pan/overview', { headers: auth });
+    assert.equal(overview.status, 200);
   } finally {
     restore();
   }

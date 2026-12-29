@@ -13,26 +13,30 @@
   <div id="appView" class="app hidden">
     <header class="menubar">
       <div class="brand"><img class="brand-logo" src="/assets/logo.png" alt="NEXKIT logo" width="36" height="36"><span>NEXKIT</span></div>
-      <nav class="menu-nav" aria-label="工作区">
-        <button class="nav-item active" data-view="all"><span>▦</span> 全部资源 <span id="navTotal" class="nav-count">—</span></button>
-        <button class="nav-item" data-view="recent"><span>◷</span> 最近更新</button>
-        <button class="nav-item" data-view="archived"><span>▤</span> 已归档</button>
+      <nav class="menu-nav" aria-label="主菜单">
+        <button class="nav-item active" data-main-tab="resources"><span>▦</span> 资源管理</button>
+        <button class="nav-item" data-main-tab="pan"><span>🔗</span> 分享与统计</button>
+        <button class="nav-item" data-main-tab="settings"><span>⚙</span> 分享设置</button>
       </nav>
       <div class="menu-actions">
         <div class="connection"><i id="syncDot"></i><span>飞书数据源</span><b id="syncState">检查中</b></div>
         <button id="refreshBtn" class="nav-item"><span>↻</span> 刷新列表</button>
         <button id="syncFeishuBtn" class="nav-item"><span>⇅</span> 同步飞书资源</button>
-        <a class="nav-item nav-link" href="/admin/pan"><span>🔗</span> 分享与统计</a>
-        <a class="nav-item nav-link" href="/admin/pan?tab=settings"><span>⚙</span> 分享设置</a>
         <form method="post" action="/admin/logout"><button class="nav-item" type="submit"><span>⇥</span> 退出登录</button></form>
       </div>
     </header>
-    <div class="category-bar">
+    <div class="category-bar" id="resourceChrome">
+      <nav class="view-nav" aria-label="资源视图">
+        <button class="view-item active" data-view="all">全部资源 <span id="navTotal" class="nav-count">—</span></button>
+        <button class="view-item" data-view="recent">最近更新</button>
+        <button class="view-item" data-view="archived">已归档</button>
+      </nav>
       <span class="category-label">分类</span>
       <div id="categoryNav" aria-label="分类"></div>
     </div>
 
     <main class="main">
+     <section id="resourcesPanel">
       <header class="topbar">
         <div>
           <p class="eyebrow">PERSONAL RESOURCE LIBRARY</p>
@@ -41,7 +45,7 @@
         <div class="top-actions">
           <div class="search-wrap"><span>⌕</span><input id="searchInput" type="search" placeholder="搜索名称、标签、分类、状态…"></div>
           <button id="syncFeishuBtnTop" class="btn ghost" type="button">⇅ 同步飞书资源</button>
-          <a class="btn ghost" href="/admin/pan">分享与统计</a>
+          <button class="btn ghost" type="button" data-goto-tab="pan">分享与统计</button>
           <button id="addBtn" class="btn primary">＋ 新增资源</button>
         </div>
       </header>
@@ -92,6 +96,9 @@
         <table><thead><tr><th>资源</th><th>分类</th><th>网盘</th><th>发布状态</th><th>更新时间</th><th>操作</th></tr></thead><tbody id="resourceTable"></tbody></table>
       </section>
       <div class="load-more-wrap"><button id="loadMoreBtn" class="btn ghost hidden" type="button">加载更多</button></div>
+     </section>
+     <section id="panPanel" class="hidden" aria-label="分享与统计"></section>
+     <section id="settingsPanel" class="hidden" aria-label="分享设置"></section>
     </main>
   </div>
 
@@ -112,9 +119,9 @@
       <div class="modal-head"><div><p class="eyebrow">RESOURCE RECORD</p><h2 id="dialogTitle">新增资源</h2></div><button type="button" class="icon-btn" id="closeDialog" aria-label="关闭">×</button></div>
       <input type="hidden" id="recordId">
       <div class="form-grid">
-        <label>资源编号 <em>*</em><input id="fieldResourceId" required maxlength="40" placeholder="例如 VES-00015"></label>
+        <label><span class="field-label">资源编号 <em class="req" aria-hidden="true">*</em></span><input id="fieldResourceId" required maxlength="40" placeholder="例如 VES-00015"></label>
         <label>资源分类（单选）<select id="fieldCategory"><option value="">未分类</option></select></label>
-        <label class="wide">资源名称 <em>*</em><input id="fieldName" required maxlength="200" placeholder="输入资源名称"></label>
+        <label class="wide"><span class="field-label">资源名称 <em class="req" aria-hidden="true">*</em></span><input id="fieldName" required maxlength="200" placeholder="输入资源名称"></label>
         <label class="wide">标签（多选，逗号分隔）<input id="fieldTags" list="tagOptions" maxlength="500" placeholder="例如：AI绘画, 提示词, 教程"><datalist id="tagOptions"></datalist></label>
         <label class="wide">资源简介<textarea id="fieldDescription" maxlength="3000" rows="3" placeholder="简单介绍资源内容"></textarea></label>
         <label class="wide">夸克网盘链接（超链接）<input id="fieldQuarkUrl" type="url" placeholder="https://pan.quark.cn/..."></label>

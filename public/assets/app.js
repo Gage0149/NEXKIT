@@ -19,6 +19,10 @@ const state = {
   limit: PAGE_SIZE,
   categoryOptions: [],  // 来自飞书单选字段选项（/api/meta），失败时从数据推导
   tagOptions: [],
+  mainTab: "resources", // resources | pan | settings（单页后台）
+  panTab: "home",       // home | create | resources | bulk | analytics | edit
+  panEditId: "",
+  formDirty: false,
 };
 const esc = (v = "") => String(v ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -294,7 +298,7 @@ function render() {
   $("#resourceTableWrap").classList.toggle("hidden", state.layout !== "table");
 
   $("#resourceGrid").innerHTML = shown.map((r) => `
-    <article class="resource-card">
+    <article class="resource-card" data-card-id="${esc(r.id)}" title="点击查看详情">
       <div class="cover" data-act="detail" data-id="${esc(r.id)}" role="button" title="查看详情">
         ${r.cover ? `<img src="${esc(coverSrc(r.cover))}" alt="${esc(r.name)}" width="800" height="600" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : "◇"}
       </div>
@@ -317,7 +321,7 @@ function render() {
     </article>`).join("");
 
   $("#resourceTable").innerHTML = shown.map((r) => `
-    <tr>
+    <tr data-card-id="${esc(r.id)}">
       <td class="table-name" data-act="detail" data-id="${esc(r.id)}">${esc(r.resourceId)} · ${esc(r.name)}</td>
       <td>${esc(r.category || "未分类")}</td>
       <td>${linkButtons(r)}</td>
@@ -439,10 +443,29 @@ function setCoverPreview(src, hint) {
     wrap.classList.remove("hidden");
   } else wrap.classList.add("hidden");
 }
+/* 新增时自动生成下一个编号：取现有编号里最常见的前缀，
+   按该前缀最大数字后缀 +1，保留补零宽度（如 VES-00018 → VES-00019）。 */
+function nextResourceCode(codes) {
+  const parsed = [];
+  for (const code of codes || []) {
+    const m = String(code || "").trim().match(/^(.*?)(\d+)$/);
+    if (m) parsed.push({ prefix: m[1], num: Number(m[2]), width: m[2].length });
+  }
+  if (!parsed.length) return "VES-00001";
+  const counts = new Map();
+  for (const x of parsed) counts.set(x.prefix, (counts.get(x.prefix) || 0) + 1);
+  const prefix = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  const same = parsed.filter((x) => x.prefix === prefix);
+  const max = Math.max(...same.map((x) => x.num));
+  const width = Math.max(...same.map((x) => x.width));
+  return prefix + String(max + 1).padStart(width, "0");
+}
 function openEditor(r = null) {
   state.editing = r;
+  state.formDirty = false;
   $("#dialogTitle").textContent = r ? "编辑资源" : "新增资源";
-  $("#fieldResourceId").value = r?.resourceId || "";
+  $("#fieldResourceId").value = r?.resourceId || nextResourceCode(
+    [...state.statsBase, ...state.resources].map((x) => x.resourceId));
   $("#fieldResourceId").readOnly = !!r;
   fillCategorySelect(r?.category || "");
   $("#fieldName").value = r?.name || "";
@@ -489,7 +512,7 @@ async function saveResource(e) {
   const file = $("#fieldCoverFile").files[0];
   if (file && file.size > 20 * 1024 * 1024) { $("#formError").textContent = "封面图片超过 20 MB，请选择较小的图片"; return; }
   // 编号查重（新增时；编辑时编号锁定）
-  if (!r && state.statsBase.some((x) => x.resourceId === resourceId)) {
+  if (!r && [...state.statsBase, ...state.resources].some((x) => x.resourceId === resourceId)) {
     $("#formError").textContent = `资源编号 ${resourceId} 已存在，请换一个编号`;
     return;
   }
@@ -578,6 +601,8 @@ function resetLimitAndRender() { state.limit = PAGE_SIZE; render(); writeUrlStat
 /* ---------- 事件 ---------- */
 document.addEventListener("click", (e) => {
   const copyBtn = e.target.closest("[data-share-copy]");
+  const gotoTab = e.target.closest("[data-goto-tab]");
+  if (gotoTab) { switchMainTab(gotoTab.dataset.gotoTab); return; }
   if (copyBtn) { copyText(copyBtn.dataset.shareCopy, "链接已复制"); return; }
   const el = e.target.closest("[data-act]");
   if (!el) return;
@@ -593,6 +618,15 @@ document.addEventListener("click", (e) => {
   else if (act === "copy") copyText(r[el.dataset.p], "链接已复制");
   else if (act === "delivery") copyText(deliveryText(r), "发货文案已复制");
   else if (act === "share") openShare(r);
+});
+/* 卡片任意位置（封面/标题/简介/空白）点击打开详情；
+   按钮、链接、标签等交互元素保持原动作，不触发详情。 */
+document.addEventListener("click", (e) => {
+  if (e.target.closest("button,a,input,select,textarea,label,[data-act]")) return;
+  const card = e.target.closest("[data-card-id]");
+  if (!card) return;
+  const r = findRes(card.dataset.cardId);
+  if (r) openDetail(r);
 });
 document.querySelectorAll("[data-stat]").forEach((card) => {
   card.onclick = async () => {
@@ -642,9 +676,531 @@ $("#gridTab").onclick = () => { setLayout("grid"); render(); writeUrlState(); };
 $("#listTab").onclick = () => { setLayout("table"); render(); writeUrlState(); };
 $("#loadMoreBtn").onclick = () => { state.limit += PAGE_SIZE; render(); };
 
+
+/* ---------- 单页后台：资源管理 | 分享与统计 | 分享设置 ---------- */
+const PAN_SUBTABS = [
+  ["home", "⌂ 工作台"], ["create", "＋ 新建分享"], ["resources", "▦ 分享资源"],
+  ["bulk", "⇧ 批量导入"], ["analytics", "▥ 数据统计"],
+];
+function switchMainTab(tab, panTab = null, editId = "") {
+  state.mainTab = tab;
+  if (panTab) state.panTab = panTab;
+  if (editId) state.panEditId = editId;
+  document.querySelectorAll("[data-main-tab]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.mainTab === tab));
+  $("#resourcesPanel").classList.toggle("hidden", tab !== "resources");
+  $("#resourceChrome").classList.toggle("hidden", tab !== "resources");
+  $("#panPanel").classList.toggle("hidden", tab !== "pan");
+  $("#settingsPanel").classList.toggle("hidden", tab !== "settings");
+  const hash = tab === "settings" ? "#settings"
+    : tab === "pan"
+      ? state.panTab === "analytics" ? "#stats"
+        : state.panTab === "edit" ? "#pan-edit:" + encodeURIComponent(state.panEditId)
+        : state.panTab === "home" ? "#pan" : "#pan-" + state.panTab
+      : "#resources";
+  if (location.hash !== hash) history.replaceState(null, "", hash);
+  if (tab === "pan") renderPan();
+  if (tab === "settings") renderSettings();
+}
+function applyHashRoute() {
+  const h = location.hash || "";
+  if (h === "#settings") return switchMainTab("settings");
+  if (h === "#stats") return switchMainTab("pan", "analytics");
+  if (h.startsWith("#pan-edit:"))
+    return switchMainTab("pan", "edit", decodeURIComponent(h.slice(10)));
+  const m = h.match(/^#pan(?:-(create|resources|bulk|analytics))?$/);
+  if (m) return switchMainTab("pan", m[1] || "home");
+  switchMainTab("resources");
+}
+document.querySelectorAll("[data-main-tab]").forEach((b) => {
+  b.onclick = () => switchMainTab(b.dataset.mainTab);
+});
+window.addEventListener("hashchange", applyHashRoute);
+
+const panCopyBtn = (url, text = "复制短链接") =>
+  `<button class="mini-btn" type="button" data-share-copy="${esc(url)}">${esc(text)}</button>`;
+function panShell(title, sub, body) {
+  return `<header class="topbar"><div><p class="eyebrow">SHARE &amp; STATS</p>
+    <h1>${esc(title)}</h1><p class="muted">${esc(sub)}</p></div></header>
+    <nav class="pan-subtabs">${PAN_SUBTABS.map(([k, n]) =>
+      `<button type="button" class="pan-subtab ${state.panTab === k || (state.panTab === "edit" && k === "resources") ? "active" : ""}"
+        data-pan-tab="${k}">${n}</button>`).join("")}</nav>
+    <div id="panBody">${body}</div>`;
+}
+function metricCards(c) {
+  const views = c.view || 0, opens = c.open || 0;
+  const items = [["访问次数", views], ["打开网盘次数", opens],
+    ["打开率", views ? (opens / views * 100).toFixed(1) + "%" : "0%"],
+    ["复制链接次数", c.copy || 0], ["加群点击", c.group || 0], ["推广点击", c.promo || 0]];
+  return `<div class="pan-metrics">${items.map(([k, v]) =>
+    `<div class="pan-metric"><span>${k}</span><strong>${esc(v)}</strong></div>`).join("")}</div>`;
+}
+async function renderPan() {
+  const panel = $("#panPanel");
+  const titles = { home: "分享工作台", create: "新建分享", resources: "分享资源",
+    bulk: "批量导入", analytics: "数据统计", edit: "编辑分享资源" };
+  panel.innerHTML = panShell(titles[state.panTab] || "分享与统计",
+    "管理短链接、渠道与发布效果（与资源管理同一页）",
+    `<p class="share-loading">正在加载…</p>`);
+  panel.querySelectorAll("[data-pan-tab]").forEach((b) => {
+    b.onclick = () => switchMainTab("pan", b.dataset.panTab);
+  });
+  const body = $("#panBody");
+  try {
+    if (state.panTab === "home") await panHome(body);
+    else if (state.panTab === "create") panCreate(body);
+    else if (state.panTab === "resources") await panResources(body);
+    else if (state.panTab === "bulk") panBulk(body);
+    else if (state.panTab === "analytics") await panAnalytics(body);
+    else if (state.panTab === "edit") await panEdit(body, state.panEditId);
+  } catch (e) {
+    body.innerHTML = `<div class="pan-card"><p class="error">${esc(e.message)}</p></div>`;
+  }
+}
+async function panHome(body) {
+  const d = await api("pan/overview");
+  body.innerHTML = `
+    <div class="pan-shortcuts">
+      ${[["create", "＋ 新建分享", "粘贴网盘链接，快速生成短链"],
+         ["bulk", "批量导入", "一次创建多条资源"],
+         ["resources", "分享资源", "查找、编辑和复制"],
+         ["analytics", "数据统计", "看看发布效果"]].map(([t, n, hint]) =>
+        `<button type="button" class="pan-shortcut" data-pan-go="${t}"><strong>${n}</strong><small>${hint}</small></button>`).join("")}
+    </div>
+    <h2 class="pan-h2">今日概览 <small class="muted">北京时间</small></h2>
+    ${metricCards(d.today || {})}
+    <div class="pan-split">
+      <div class="pan-card"><h2>最近创建</h2>
+        ${d.recent.length ? d.recent.map((r) => `<div class="pan-recent">
+          <div><b>${esc(r.title)}</b><small>${esc(r.created_at || "")}</small></div>
+          ${r.url ? panCopyBtn(r.url) : ""}</div>`).join("")
+        : `<p class="muted">暂时没有资源，点击「新建分享」开始使用。</p>`}
+      </div>
+      <div class="pan-card"><h2>管理提示</h2>
+        <p>目前共有 <b>${d.total}</b> 条分享资源</p>
+        ${d.config.group_show !== "1" || d.config.promo_show !== "1"
+          ? `<p class="muted">还没设置好群组和推广按钮，可以去分享设置一键配置。</p>
+             <button type="button" class="btn ghost" data-goto-tab="settings">去设置 →</button>`
+          : `<p class="muted">群组和推广按钮已经配置。</p>`}
+      </div>
+    </div>`;
+  body.querySelectorAll("[data-pan-go]").forEach((b) => {
+    b.onclick = () => switchMainTab("pan", b.dataset.panGo);
+  });
+}
+function panCreate(body) {
+  body.innerHTML = `<div class="pan-card">
+    <div class="pan-steps"><span class="current" data-step-dot="1">1 粘贴链接</span><span data-step-dot="2">2 确认信息</span><span data-step-dot="3">3 完成</span></div>
+    <div data-step="1">
+      <h2>第 1 步：粘贴分享链接</h2>
+      <p class="muted">把夸克、百度分享链接粘贴进来，可以一次粘贴两个，也可以连提取码一起粘贴。</p>
+      <textarea id="panRaw" rows="7" class="pan-textarea" placeholder="夸克网盘：https://pan.quark.cn/s/xxxxx 提取码：abcd&#10;百度网盘：https://pan.baidu.com/s/xxxxx 提取码：1234"></textarea>
+      <div id="panParseHint" class="muted">粘贴后自动识别网盘和提取码</div>
+      <button type="button" class="btn primary" id="panNext">下一步：确认信息</button>
+    </div>
+    <div data-step="2" hidden>
+      <h2>第 2 步：确认信息</h2>
+      <div class="form-grid">
+        <label class="wide"><span class="field-label">资源名称 <em class="req">*</em></span>
+          <input id="panTitle" placeholder="例如：安卓单机游戏300款"></label>
+        <label class="wide">封面图片 HTTPS 链接（选填）<input id="panCover" placeholder="https://example.com/cover.jpg"></label>
+        <label class="wide">自定义短码（选填）<input id="panAlias" placeholder="不填自动生成；填写后为 /r/你的短码"></label>
+      </div>
+      <p id="panAliasStatus" class="muted">建议用简短的英文和数字。</p>
+      <p id="panCreateError" class="error"></p>
+      <div class="modal-actions" style="justify-content:flex-start">
+        <button type="button" class="btn ghost" id="panBack">上一步</button>
+        <button type="button" class="btn primary" id="panCreateBtn">创建资源并生成短链</button>
+      </div>
+    </div>
+    <div data-step="3" hidden id="panDone"></div>
+  </div>`;
+  const show = (n) => {
+    body.querySelectorAll("[data-step]").forEach((v) => { v.hidden = +v.dataset.step !== n; });
+    body.querySelectorAll("[data-step-dot]").forEach((v) =>
+      v.classList.toggle("current", +v.dataset.stepDot === n));
+  };
+  let parseTimer;
+  $("#panRaw").addEventListener("input", () => {
+    clearTimeout(parseTimer);
+    parseTimer = setTimeout(async () => {
+      const raw = $("#panRaw").value.trim();
+      const hint = $("#panParseHint");
+      if (!raw) { hint.textContent = "粘贴后自动识别网盘和提取码"; return; }
+      try {
+        const d = await api("pan/parse", { method: "POST", body: JSON.stringify({ raw }) });
+        hint.innerHTML = d.links.map((l) =>
+          `<span class="chip">${esc(l.name)} ✓${l.pwd ? " · 提取码 " + esc(l.pwd) : ""}</span>`).join(" ");
+      } catch (e) { hint.innerHTML = `<span class="error">${esc(e.message)}</span>`; }
+    }, 350);
+  });
+  $("#panNext").onclick = async () => {
+    try {
+      await api("pan/parse", { method: "POST", body: JSON.stringify({ raw: $("#panRaw").value }) });
+      show(2);
+    } catch (e) { $("#panParseHint").innerHTML = `<span class="error">${esc(e.message)}</span>`; }
+  };
+  $("#panBack").onclick = () => show(1);
+  let aliasTimer;
+  $("#panAlias").addEventListener("input", () => {
+    clearTimeout(aliasTimer);
+    aliasTimer = setTimeout(async () => {
+      const x = $("#panAlias").value.trim();
+      const st = $("#panAliasStatus");
+      if (!x) { st.textContent = "留空将自动生成短码"; return; }
+      if (!/^[\w-]{3,64}$/.test(x)) { st.textContent = "短码须为3至64位英文、数字、下划线或横线"; return; }
+      try {
+        const d = await api("pan/check?alias=" + encodeURIComponent(x));
+        if ($("#panAlias").value.trim() === x)
+          st.textContent = d.taken ? "这个短码已被使用" : "这个短码可以使用";
+      } catch { st.textContent = "暂时无法验证，保存时会再次检查"; }
+    }, 300);
+  });
+  $("#panCreateBtn").onclick = async () => {
+    const btn = $("#panCreateBtn");
+    btn.disabled = true;
+    try {
+      const d = await api("pan/create", { method: "POST", body: JSON.stringify({
+        raw: $("#panRaw").value, title: $("#panTitle").value,
+        cover: $("#panCover").value, alias: $("#panAlias").value.trim(),
+      }) });
+      $("#panDone").innerHTML = `
+        <h2>${d.existing ? "这个资源之前建过" : "资源创建成功 ✓"}</h2>
+        <p class="muted">${d.existing ? "已找到已有资源，原短链接保持不变" : "短链接已经生成，可以直接复制使用。"}</p>
+        <div class="pan-biglink">${esc(d.url)}</div>
+        <div class="modal-actions" style="justify-content:flex-start">
+          ${panCopyBtn(d.url)}
+          <button class="mini-btn" type="button" data-share-copy="${esc($("#panTitle").value + "\n" + d.url)}">复制发货文案</button>
+          <a class="btn ghost" href="/admin/preview/${esc(d.alias)}" target="_blank" rel="noopener">预览分享页</a>
+          <button type="button" class="btn ghost" id="panAgain">再建一个</button>
+          <button type="button" class="btn ghost" id="panGoEdit">去编辑</button>
+        </div>
+        <h3>专属发布渠道链接</h3>
+        <p class="muted">发到不同平台用不同链接，就能看出哪个平台带来的人多。</p>
+        ${d.channels.map((c) => `<div class="detail-row"><span>${esc(c.name)}</span>
+          <a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.url)}</a>${panCopyBtn(c.url, "复制")}</div>`).join("")}`;
+      show(3);
+      $("#panAgain").onclick = () => switchMainTab("pan", "create");
+      $("#panGoEdit").onclick = () => switchMainTab("pan", "edit", d.id);
+    } catch (e) { $("#panCreateError").textContent = e.message; }
+    finally { btn.disabled = false; }
+  };
+}
+const panListState = { q: "", filter: "all", page: 1 };
+async function panResources(body) {
+  body.innerHTML = `
+    <div class="pan-card pan-filter">
+      <input id="panQ" type="search" placeholder="搜索名称、编号或短码" value="${esc(panListState.q)}">
+      <select id="panFilter">
+        ${[["all", "全部"], ["quark", "只有夸克"], ["baidu", "只有百度"], ["both", "双盘齐全"], ["off", "已停用"]]
+          .map(([k, v]) => `<option value="${k}" ${panListState.filter === k ? "selected" : ""}>${v}</option>`).join("")}
+      </select>
+      <button type="button" class="btn primary" id="panSearchBtn">搜索</button>
+      <button type="button" class="btn ghost" id="panNewBtn">＋ 新建分享</button>
+    </div>
+    <div id="panList"><p class="share-loading">正在加载…</p></div>`;
+  const load = async () => {
+    const list = $("#panList");
+    list.innerHTML = `<p class="share-loading">正在加载…</p>`;
+    try {
+      const d = await api(`pan/resources?q=${encodeURIComponent(panListState.q)}` +
+        `&filter=${encodeURIComponent(panListState.filter)}&page=${panListState.page}`);
+      list.innerHTML = `
+        <div class="pan-grid">${d.items.map((r) => `
+          <article class="pan-res-card">
+            <div class="pan-res-head">
+              ${r.coverUrl ? `<img class="pan-thumb" src="${esc(r.coverUrl)}" alt="" loading="lazy">`
+                : `<div class="pan-thumb pan-thumb-fallback">▣</div>`}
+              <div class="min0"><h3>${esc(r.title)}</h3>
+                <small class="muted">${esc(r.code || r.id.slice(0, 8))}${r.feishu_record_id ? " · 已同步飞书" : ""}</small>
+                <div class="chips">
+                  <span class="chip">夸克 ${r.quark ? "✓" : "—"}</span>
+                  <span class="chip">百度 ${r.baidu ? "✓" : "—"}</span>
+                  <span class="chip ${r.enabled ? "" : "warn"}">${r.enabled ? "正常" : "已停用"}</span>
+                </div></div>
+            </div>
+            <div class="muted small-text">访问 ${Number(r.pv || 0).toLocaleString()} · 打开 ${Number(r.opens || 0).toLocaleString()}</div>
+            <div class="link-btns">
+              ${r.url ? panCopyBtn(r.url) : ""}
+              ${r.alias ? `<a class="mini-btn" href="/admin/preview/${esc(r.alias)}" target="_blank" rel="noopener">预览</a>` : ""}
+              <button class="mini-btn" type="button" data-pan-edit="${esc(r.id)}">编辑</button>
+              <button class="mini-btn" type="button" data-pan-toggle="${esc(r.id)}" data-enabled="${r.enabled ? 1 : 0}">${r.enabled ? "停用" : "启用"}</button>
+            </div>
+          </article>`).join("") || `<div class="pan-card muted">没有符合条件的资源。</div>`}
+        </div>
+        <div class="pan-pager">
+          ${d.page > 1 ? `<button type="button" class="btn ghost" id="panPrev">上一页</button>` : ""}
+          <span>第 ${d.page} 页</span>
+          ${d.hasMore ? `<button type="button" class="btn ghost" id="panNextPage">下一页</button>` : ""}
+        </div>`;
+      list.querySelectorAll("[data-pan-edit]").forEach((b) => {
+        b.onclick = () => switchMainTab("pan", "edit", b.dataset.panEdit);
+      });
+      list.querySelectorAll("[data-pan-toggle]").forEach((b) => {
+        b.onclick = async () => {
+          const on = b.dataset.enabled === "1";
+          if (!confirm(on ? "停用后访客暂时无法打开该资源，确定停用吗？" : "确定重新启用该资源吗？")) return;
+          try {
+            const r = await api(`pan/resource/${encodeURIComponent(b.dataset.panToggle)}/action`,
+              { method: "POST", body: JSON.stringify({ action: "toggle" }) });
+            toast(r.message); load();
+          } catch (e) { toast(e.message); }
+        };
+      });
+      const prev = $("#panPrev"), next = $("#panNextPage");
+      if (prev) prev.onclick = () => { panListState.page--; load(); };
+      if (next) next.onclick = () => { panListState.page++; load(); };
+    } catch (e) {
+      list.innerHTML = `<div class="pan-card"><p class="error">${esc(e.message)}</p></div>`;
+    }
+  };
+  $("#panSearchBtn").onclick = () => {
+    panListState.q = $("#panQ").value.trim();
+    panListState.filter = $("#panFilter").value;
+    panListState.page = 1; load();
+  };
+  $("#panQ").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#panSearchBtn").click(); });
+  $("#panNewBtn").onclick = () => switchMainTab("pan", "create");
+  await load();
+}
+async function panEdit(body, id) {
+  if (!id) { body.innerHTML = `<div class="pan-card">未指定资源。</div>`; return; }
+  const r = await api("pan/resource/" + encodeURIComponent(id));
+  const netEditor = (p, name) => `
+    <div class="pan-net">
+      <h3>${name}</h3>
+      <label>分享链接<input id="pan-${p}-url" value="${esc(r[p].url)}" placeholder="粘贴完整${name}分享链接"></label>
+      <label>提取码<input id="pan-${p}-pwd" value="${esc(r[p].pwd)}" placeholder="没有可留空"></label>
+      <label>状态<select id="pan-${p}-enabled">
+        <option value="1" ${r[p].enabled ? "selected" : ""}>启用</option>
+        <option value="0" ${r[p].enabled ? "" : "selected"}>停用</option></select></label>
+      <small class="muted">清空链接后保存，将停用此网盘；原来发出的资源短链不会改变。</small>
+    </div>`;
+  body.innerHTML = `
+    <p><button type="button" class="text-btn" id="panBackList">← 返回分享资源</button></p>
+    ${r.feishu ? `<p class="form-note">此资源已与飞书同步（编号 ${esc(r.code)}）：名称、封面和网盘链接以飞书为准，在这里修改后下次同步会被飞书覆盖；日常请在「资源管理」里编辑。</p>` : ""}
+    <div class="pan-card">
+      <div class="form-grid">
+        <label class="wide"><span class="field-label">资源名称 <em class="req">*</em></span>
+          <input id="panEditTitle" value="${esc(r.title)}"></label>
+        <label class="wide">封面图片 HTTPS 链接<input id="panEditCover" value="${esc(r.cover)}" placeholder="选填"></label>
+        <label>整个资源状态<select id="panEditEnabled">
+          <option value="1" ${r.enabled ? "selected" : ""}>正常</option>
+          <option value="0" ${r.enabled ? "" : "selected"}>停用</option></select></label>
+      </div>
+      <div class="pan-net-grid">${netEditor("quark", "夸克网盘")}${netEditor("baidu", "百度网盘")}</div>
+      <p id="panEditError" class="error"></p>
+      <button type="button" class="btn primary" id="panSaveBtn">保存资源修改</button>
+    </div>
+    <div class="pan-card">
+      <h2>分享短链接</h2>
+      <p class="muted">通用链接：${esc(r.url || "尚未生成")}</p>
+      ${r.url ? panCopyBtn(r.url) : ""}
+      <h3>不同平台的发布链接</h3>
+      <p class="muted">在不同平台发布专属链接，就能比较哪个平台带来的访客更多。</p>
+      ${r.channels.map((c) => `<div class="detail-row"><span>${esc(c.name)}</span>
+        ${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.url)}</a>${panCopyBtn(c.url, "复制")}`
+          : `<em class="muted">尚未创建</em>`}
+        <button class="mini-btn" type="button" data-pan-channel="${esc(c.name)}" data-rotate="${c.url ? 1 : 0}">
+          ${c.url ? "重新生成" : "生成渠道链接"}</button></div>`).join("")}
+    </div>
+    <div class="pan-card pan-danger">
+      <h2>危险操作</h2>
+      <p class="muted">删除后短链接无法访问，历史统计保留。此操作无法通过管理页面撤销。</p>
+      <button type="button" class="btn pan-btn-danger" id="panDeleteBtn">删除资源</button>
+    </div>`;
+  $("#panBackList").onclick = () => switchMainTab("pan", "resources");
+  $("#panSaveBtn").onclick = async () => {
+    if (!confirm("确定保存吗？如果替换网盘链接，之前的分享页面将展示新链接。")) return;
+    try {
+      const d = await api(`pan/resource/${encodeURIComponent(id)}/action`, {
+        method: "POST", body: JSON.stringify({
+          action: "save", title: $("#panEditTitle").value, cover: $("#panEditCover").value,
+          enabled: $("#panEditEnabled").value,
+          quark_url: $("#pan-quark-url").value, quark_pwd: $("#pan-quark-pwd").value,
+          quark_enabled: $("#pan-quark-enabled").value,
+          baidu_url: $("#pan-baidu-url").value, baidu_pwd: $("#pan-baidu-pwd").value,
+          baidu_enabled: $("#pan-baidu-enabled").value,
+        }),
+      });
+      toast(d.message); renderPan();
+    } catch (e) { $("#panEditError").textContent = e.message; }
+  };
+  body.querySelectorAll("[data-pan-channel]").forEach((b) => {
+    b.onclick = async () => {
+      const rotate = b.dataset.rotate === "1";
+      if (rotate && !confirm("重新生成后旧链接仍能访问，但将不再作为当前推荐链接。确定继续吗？")) return;
+      try {
+        const d = await api(`pan/resource/${encodeURIComponent(id)}/action`, {
+          method: "POST", body: JSON.stringify({
+            action: rotate ? "rotate" : "channel", channel: b.dataset.panChannel }),
+        });
+        toast(d.message); renderPan();
+      } catch (e) { toast(e.message); }
+    };
+  });
+  $("#panDeleteBtn").onclick = async () => {
+    if (!confirm("确定删除这条资源吗？删除后全部短链接无法访问，且无法直接恢复。")) return;
+    try {
+      const d = await api(`pan/resource/${encodeURIComponent(id)}/action`,
+        { method: "POST", body: JSON.stringify({ action: "delete" }) });
+      toast(d.message); switchMainTab("pan", "resources");
+    } catch (e) { toast(e.message); }
+  };
+}
+function panBulk(body) {
+  body.innerHTML = `<div class="pan-card">
+    <h2>批量导入</h2>
+    <p class="muted">每行一条资源：<code>资源名称 | 夸克链接 | 百度链接</code>，只有一个网盘也可以省略另一项。最多 200 条。</p>
+    <textarea id="panBulkText" rows="11" class="pan-textarea" placeholder="安卓单机合集 | https://pan.quark.cn/s/xxxxx | https://pan.baidu.com/s/xxxxx&#10;国学动画 | https://pan.quark.cn/s/yyyyy 提取码：abcd"></textarea>
+    <div class="modal-actions" style="justify-content:flex-start">
+      <button type="button" class="btn ghost" id="panBulkPreview">预览识别结果</button>
+      <button type="button" class="btn primary hidden" id="panBulkGo">确认导入有效资源</button>
+    </div>
+    <div id="panBulkCheck"></div>
+    <div id="panBulkResult"></div>
+  </div>`;
+  const check = async () => {
+    const lines = $("#panBulkText").value.split(/\r?\n/).filter((x) => x.trim());
+    const good = [], bad = [];
+    if (lines.length > 200) { $("#panBulkCheck").innerHTML = `<p class="error">每次最多导入 200 条</p>`; return; }
+    for (const [i, line] of lines.entries()) {
+      const parts = line.split("|").map((x) => x.trim()).filter(Boolean);
+      if (parts.length < 2 || !parts[0] || parts[0].includes("http")) {
+        bad.push(`第 ${i + 1} 行：缺少资源名称或链接`); continue;
+      }
+      try {
+        await api("pan/parse", { method: "POST", body: JSON.stringify({ raw: parts.slice(1).join(" ") }) });
+        good.push(line);
+      } catch { bad.push(`第 ${i + 1} 行：链接无法识别`); }
+    }
+    $("#panBulkCheck").innerHTML =
+      `<p>识别成功 ${good.length} 条，失败 ${bad.length} 条</p>` +
+      bad.map((x) => `<p class="error">${esc(x)}</p>`).join("");
+    $("#panBulkGo").classList.toggle("hidden", !good.length);
+  };
+  $("#panBulkPreview").onclick = check;
+  $("#panBulkGo").onclick = async () => {
+    const btn = $("#panBulkGo");
+    btn.disabled = true;
+    try {
+      const d = await api("pan/bulk", { method: "POST",
+        body: JSON.stringify({ raw: $("#panBulkText").value }) });
+      const csvCell = (v) => '"' + String(v ?? "").replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""') + '"';
+      const csv = ["资源名称,短链接,结果",
+        ...d.rows.map((r) => [r.title, r.url, r.result].map(csvCell).join(","))].join("\n");
+      $("#panBulkResult").innerHTML = `
+        <h3>导入完成：成功 ${d.good} 条，失败 ${d.rows.length - d.good} 条</h3>
+        <p class="muted">可一键复制全部结果，或导出 CSV 回填飞书表格。</p>
+        <div class="modal-actions" style="justify-content:flex-start">
+          <button class="mini-btn" type="button" data-share-copy="${esc(d.rows.filter((r) => r.url).map((r) => r.title + " | " + r.url).join("\n"))}">复制全部成功链接</button>
+          <button type="button" class="btn ghost" id="panCsv">导出 CSV</button>
+        </div>
+        ${d.rows.map((r) => `<div class="detail-row"><span>${esc(r.title)}</span>
+          <em class="muted">${esc(r.result)}</em>${r.url ? panCopyBtn(r.url, "复制") : ""}</div>`).join("")}`;
+      $("#panCsv").onclick = () => {
+        const a = document.createElement("a");
+        const blob = new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" });
+        a.href = URL.createObjectURL(blob);
+        a.download = "NEXKIT-导入结果.csv"; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+      };
+    } catch (e) { toast(e.message); }
+    finally { btn.disabled = false; }
+  };
+}
+async function panAnalytics(body, days = 7) {
+  const d = await api("pan/analytics?days=" + days);
+  const max = Math.max(1, ...d.trend.map((x) => x.view));
+  const rank = (title, items, withOpen = true) => `<div class="pan-card"><h2>${title}</h2>
+    <div class="pan-rank pan-rank-head"><span>名称</span><span>访问</span><span>${withOpen ? "打开" : ""}</span></div>
+    ${items.map((r) => `<div class="pan-rank"><span>${esc(r.name)}</span><span>${r.pv || 0}</span><span>${withOpen ? (r.opened || 0) : ""}</span></div>`).join("")
+      || `<p class="muted">暂无统计</p>`}</div>`;
+  body.innerHTML = `
+    <div class="pan-period">${[[1, "今天"], [7, "近 7 天"], [30, "近 30 天"]].map(([n, label]) =>
+      `<button type="button" class="btn ghost ${n === d.days ? "pan-on" : ""}" data-pan-days="${n}">${label}</button>`).join("")}
+      <span class="muted">按北京时间统计；打开率 = 打开网盘次数 ÷ 访问次数</span></div>
+    ${metricCards(d.counts)}
+    <div class="pan-card"><h2>访问趋势</h2>
+      ${d.trend.map((x) => `<div class="pan-bar-row"><span>${esc(x.day.slice(5))}</span>
+        <div class="pan-bar-track"><div class="pan-bar" style="width:${Math.round(100 * x.view / max)}%"></div></div>
+        <small>${x.view}</small></div>`).join("")}
+    </div>
+    <div class="pan-analytics-grid">
+      ${rank("热门资源", d.top)}${rank("发布渠道", d.channels)}${rank("访客设备", d.devices, false)}
+    </div>`;
+  body.querySelectorAll("[data-pan-days]").forEach((b) => {
+    b.onclick = () => panAnalytics(body, Number(b.dataset.panDays)).catch((e) => toast(e.message));
+  });
+}
+async function renderSettings() {
+  const panel = $("#settingsPanel");
+  panel.innerHTML = `<header class="topbar"><div><p class="eyebrow">SHARE SETTINGS</p>
+    <h1>分享设置</h1><p class="muted">站点名称、群组与推广按钮，保存后立即生效</p></div></header>
+    <div id="settingsBody"><p class="share-loading">正在加载…</p></div>`;
+  const body = $("#settingsBody");
+  try {
+    const s = await api("pan/settings");
+    body.innerHTML = `<div class="pan-card pan-settings">
+      <div class="form-grid">
+        <label class="wide">站点名称<input id="setBrand" value="${esc(s.brand)}"></label>
+      </div>
+      <fieldset class="pan-fieldset"><legend>群组按钮</legend>
+        <label>群组链接<input id="setGroupUrl" value="${esc(s.group_url)}" placeholder="https://..."></label>
+        <label>按钮文字<input id="setGroupText" value="${esc(s.group_text)}"></label>
+        <label class="checkbox-label"><input type="checkbox" id="setGroupShow" ${s.group_show ? "checked" : ""}> 显示群组按钮</label>
+      </fieldset>
+      <fieldset class="pan-fieldset"><legend>推广按钮</legend>
+        <label>推广链接<input id="setPromoUrl" value="${esc(s.promo_url)}" placeholder="https://..."></label>
+        <label>按钮文字<input id="setPromoText" value="${esc(s.promo_text)}"></label>
+        <label class="checkbox-label"><input type="checkbox" id="setPromoShow" ${s.promo_show ? "checked" : ""}> 显示推广按钮</label>
+      </fieldset>
+      <p id="setError" class="error"></p>
+      <button type="button" class="btn primary" id="setSave">保存分享设置</button>
+    </div>`;
+    $("#setSave").onclick = async () => {
+      try {
+        const d = await api("pan/settings", { method: "POST", body: JSON.stringify({
+          brand: $("#setBrand").value,
+          group_url: $("#setGroupUrl").value, group_text: $("#setGroupText").value,
+          group_show: $("#setGroupShow").checked,
+          promo_url: $("#setPromoUrl").value, promo_text: $("#setPromoText").value,
+          promo_show: $("#setPromoShow").checked,
+        }) });
+        toast(d.message || "设置已保存，分享页立即生效");
+      } catch (e) { $("#setError").textContent = e.message; }
+    };
+  } catch (e) {
+    body.innerHTML = `<div class="pan-card"><p class="error">${esc(e.message)}</p></div>`;
+  }
+}
+
+/* ---------- 弹窗：固定关闭按钮 / 点空白关闭 / Esc / 未保存确认 ---------- */
+function setupDialogs() {
+  for (const id of ["detailDialog", "shareDialog", "resourceDialog"]) {
+    const dlg = document.getElementById(id);
+    if (!dlg) continue;
+    dlg.addEventListener("click", (e) => {
+      if (e.target !== dlg) return; // 只响应点在遮罩空白处
+      if (id === "resourceDialog" && state.formDirty &&
+          !confirm("表单有未保存的修改，确定放弃并关闭吗？")) return;
+      dlg.close();
+    });
+    dlg.addEventListener("cancel", (e) => {
+      // Esc：编辑表单有未保存修改时先确认
+      if (id === "resourceDialog" && state.formDirty &&
+          !confirm("表单有未保存的修改，确定放弃并关闭吗？")) e.preventDefault();
+    });
+  }
+  const form = $("#resourceForm");
+  form.addEventListener("input", () => { state.formDirty = true; });
+  form.addEventListener("change", () => { state.formDirty = true; });
+}
+setupDialogs();
+
 (async () => {
   try {
     await api("me");
-    showApp(); readUrlState(); await loadResources();
+    showApp(); readUrlState(); applyHashRoute(); await loadResources();
   } catch { location.href = "/admin/login"; }
 })();

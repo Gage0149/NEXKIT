@@ -327,8 +327,10 @@ test('merged worker end-to-end (mock D1 + mock Feishu)', async (t) => {
       assert.equal(home.status, 200);
       assert.match(await home.text(), /资源管理/);
       const pan = await call(env, '/admin/pan', { headers: { Cookie: cookie } });
-      assert.equal(pan.status, 200);
-      assert.match(await pan.text(), /分享与统计|工作台/);
+      assert.equal(pan.status, 303);
+      assert.equal(pan.headers.get('location'), '/admin#pan');
+      const overview = await call(env, '/api/pan/overview', { headers: { Cookie: cookie } });
+      assert.equal(overview.status, 200);
       const me = await call(env, '/api/me', { headers: { Cookie: cookie } });
       assert.equal(me.status, 200);
     });
