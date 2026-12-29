@@ -18,7 +18,9 @@ const state = {
   detail: null,
   limit: PAGE_SIZE,
   categoryOptions: [],  // 来自飞书单选字段选项（/api/meta），失败时从数据推导
-  tagOptions: [],
+  tagOptions: [],       // 标签选择面板选项（优先飞书真实选项）
+  feishuTagOptions: null, // /api/meta 返回的飞书标签选项；null=未取到
+  selectedTags: [],     // 编辑表单当前选中的标签
   mainTab: "resources", // resources | pan | settings | usage（单页后台）
   panTab: "home",       // home | create | resources | bulk | analytics | edit
   panEditId: "",
@@ -178,7 +180,10 @@ async function loadMeta() {
   try {
     const meta = await api("meta");
     if (Array.isArray(meta.categories) && meta.categories.length) state.categoryOptions = meta.categories;
-    if (Array.isArray(meta.tags) && meta.tags.length) state.tagOptions = meta.tags;
+    if (Array.isArray(meta.tags)) {
+      state.feishuTagOptions = meta.tags;
+      if (meta.tags.length) state.tagOptions = meta.tags;
+    }
   } catch { /* meta 失败不阻塞列表，选项改为从数据推导 */ }
 }
 async function loadResources() {
@@ -218,9 +223,13 @@ function deriveOptions() {
   const cats = [...new Set(state.statsBase.map((r) => r.category).filter(Boolean))];
   if (!state.categoryOptions.length) state.categoryOptions = cats;
   else state.categoryOptions = [...new Set([...state.categoryOptions, ...cats])];
-  const tags = [...new Set(state.statsBase.flatMap((r) => r.tags))];
-  state.tagOptions = [...new Set([...state.tagOptions, ...tags])];
-  $("#tagOptions").innerHTML = state.tagOptions.map((t) => `<option value="${esc(t)}"></option>`).join("");
+  // 标签面板只列飞书真实存在的选项（从资源里推导会把已失效的旧标签
+  // 也列出来，选中后保存又被飞书拒绝）；meta 没取到时才用数据推导兜底。
+  if (!state.feishuTagOptions) {
+    const tags = [...new Set(state.statsBase.flatMap((r) => r.tags))];
+    state.tagOptions = [...new Set([...state.tagOptions, ...tags])];
+  } else state.tagOptions = [...state.feishuTagOptions];
+  renderTagOptions();
   fillCategorySelect($("#fieldCategory").value);
 }
 function fillCategorySelect(current = "") {
@@ -446,7 +455,7 @@ async function openShare(r) {
   const cached = shareCache.get(r.id);
   if (cached) renderShare(cached);
   else $("#shareBody").innerHTML = `<p class="share-loading">正在生成分享链接…</p>`;
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open) openModal(dlg);
   try {
     const data = cached || await api("share", {
       method: "POST",
@@ -560,7 +569,7 @@ function openDetail(r) {
     </div>
     <div class="detail-row"><span>链接状态</span><em>${esc(r.linkStatus || "未填写")}</em></div>
     <div class="detail-row"><span>更新时间</span><em>${esc(dateText(r.updatedMs))}</em></div>`;
-  $("#detailDialog").showModal();
+  openModal($("#detailDialog"));
   loadDetailStats(r);
 }
 
@@ -665,7 +674,8 @@ function openEditor(r = null, focusField = "") {
   $("#fieldResourceId").readOnly = !!r;
   fillCategorySelect(r?.category || "");
   $("#fieldName").value = r?.name || "";
-  $("#fieldTags").value = r ? r.tags.join(", ") : "";
+  setSelectedTags(r ? r.tags : []);
+  closeTagPanel();
   $("#fieldQuarkUrl").value = r?.quark || "";
   $("#fieldBaiduUrl").value = r?.baidu || "";
   $("#fieldLinkStatus").value = r?.linkStatus || "";
@@ -685,7 +695,7 @@ function openEditor(r = null, focusField = "") {
       : "保存后会自动生成短链接；以后网盘链接失效时在这里换新链接，短链接不变。";
     shortNote.classList.remove("hidden");
   }
-  $("#resourceDialog").showModal();
+  openModal($("#resourceDialog"));
   if (focusField) {
     const input = $(focusField);
     if (input) { input.focus(); input.select(); input.scrollIntoView({ block: "center" }); }
@@ -703,7 +713,7 @@ async function saveResource(e) {
     "资源编号": resourceId,
     "资源名称": name,
     "资源分类": $("#fieldCategory").value,
-    "标签": tagsVal($("#fieldTags").value),
+    "标签": [...state.selectedTags],
     "资源简介": $("#fieldDescription").value.trim(),
     "夸克网盘链接": quark ? { link: quark, text: quark } : "",
     "百度网盘链接": baidu ? { link: baidu, text: baidu } : "",
@@ -1618,6 +1628,127 @@ async function renderUsage(refresh = false) {
     </div>`;
 }
 
+
+/* ---------- 标签选择面板（多选下拉，选项按行排列） ---------- */
+function setSelectedTags(tags) {
+  state.selectedTags = [...new Set((tags || []).map((t) => String(t).trim()).filter(Boolean))];
+  renderSelectedTags();
+  renderTagOptions();
+}
+function renderSelectedTags() {
+  const box = $("#tagSelected");
+  if (!box) return;
+  if (!state.selectedTags.length) {
+    box.innerHTML = `<span class="tag-placeholder">点击选择标签，可多选</span>`;
+    return;
+  }
+  const known = state.feishuTagOptions;
+  box.innerHTML = state.selectedTags.map((t) => {
+    const unknown = known && !known.includes(t);
+    return `<span class="tag-chip selected${unknown ? " unknown" : ""}"` +
+      (unknown ? ` title="飞书「标签」字段里没有这个选项，保存时会被跳过"` : "") +
+      `>${esc(t)}<button type="button" class="tag-chip-x" data-tag-remove="${esc(t)}" aria-label="移除标签 ${esc(t)}">×</button></span>`;
+  }).join("");
+}
+function renderTagOptions() {
+  const box = $("#tagOptions");
+  if (!box) return;
+  const q = ($("#tagSearch")?.value || "").trim().toLowerCase();
+  const opts = state.tagOptions.filter((t) => !q || t.toLowerCase().includes(q));
+  // 已选中但不在飞书选项里的旧标签也列出来，方便取消
+  const extra = state.selectedTags.filter((t) =>
+    !state.tagOptions.includes(t) && (!q || t.toLowerCase().includes(q)));
+  const all = [...opts, ...extra];
+  box.innerHTML = all.length ? all.map((t) => {
+    const on = state.selectedTags.includes(t);
+    const unknown = state.feishuTagOptions && !state.feishuTagOptions.includes(t);
+    return `<button type="button" class="tag-chip${on ? " selected" : ""}${unknown ? " unknown" : ""}" data-tag-toggle="${esc(t)}" aria-pressed="${on}">${on ? "✓ " : ""}${esc(t)}</button>`;
+  }).join("") : `<p class="tag-empty">没有匹配的标签，输入后按回车可添加新标签</p>`;
+}
+function toggleTag(tag) {
+  const i = state.selectedTags.indexOf(tag);
+  if (i >= 0) state.selectedTags.splice(i, 1);
+  else {
+    if (state.selectedTags.length >= 30) { toast("最多选 30 个标签"); return; }
+    state.selectedTags.push(tag);
+  }
+  state.formDirty = true;
+  renderSelectedTags();
+  renderTagOptions();
+}
+function openTagPanel() {
+  $("#tagPanel").classList.remove("hidden");
+  $("#tagPickerField").setAttribute("aria-expanded", "true");
+  renderTagOptions();
+}
+function closeTagPanel() {
+  const panel = $("#tagPanel");
+  if (!panel || panel.classList.contains("hidden")) return;
+  panel.classList.add("hidden");
+  $("#tagPickerField").setAttribute("aria-expanded", "false");
+}
+function setupTagPicker() {
+  const field = $("#tagPickerField");
+  if (!field) return;
+  field.addEventListener("click", (e) => {
+    if (e.target.closest("[data-tag-remove]")) return; // × 单独处理
+    $("#tagPanel").classList.contains("hidden") ? openTagPanel() : closeTagPanel();
+  });
+  $("#tagSelected").addEventListener("click", (e) => {
+    const x = e.target.closest("[data-tag-remove]");
+    if (!x) return;
+    e.stopPropagation();
+    toggleTag(x.dataset.tagRemove);
+  });
+  $("#tagOptions").addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-tag-toggle]");
+    if (chip) toggleTag(chip.dataset.tagToggle);
+  });
+  const search = $("#tagSearch");
+  search.addEventListener("input", renderTagOptions);
+  search.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault(); // 回车是添加标签，不是提交表单
+    const value = search.value.trim().replace(/[,，、]+$/g, "").trim();
+    if (!value) return;
+    if (!state.selectedTags.includes(value)) toggleTag(value);
+    search.value = "";
+    renderTagOptions();
+    if (state.feishuTagOptions && !state.feishuTagOptions.includes(value))
+      toast(`新标签「${value}」不在飞书选项中，保存时会被跳过；请先在飞书「标签」字段添加该选项`, 6000);
+  });
+  // 点面板外关闭面板（不关闭弹窗）；Esc 先关面板再关弹窗
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#tagPicker")) closeTagPanel();
+  });
+  $("#resourceDialog").addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("#tagPanel").classList.contains("hidden")) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeTagPanel();
+    }
+  }, true);
+}
+setupTagPicker();
+
+/* ---------- 弹窗滚动锁定：背景固定，只滚弹窗 ---------- */
+function lockBodyScroll() {
+  const body = document.body;
+  if (body.classList.contains("modal-open")) return;
+  const scrollbar = window.innerWidth - document.documentElement.clientWidth;
+  if (scrollbar > 0) body.style.paddingRight = scrollbar + "px";
+  body.classList.add("modal-open");
+}
+function unlockBodyScroll() {
+  if (document.querySelector("dialog.modal[open]")) return; // 还有弹窗开着
+  document.body.classList.remove("modal-open");
+  document.body.style.paddingRight = "";
+}
+function openModal(dlg) {
+  lockBodyScroll();
+  if (!dlg.open) dlg.showModal();
+}
+
 /* ---------- 弹窗：固定关闭按钮 / 点空白关闭 / Esc / 未保存确认 ---------- */
 function setupDialogs() {
   for (const id of ["detailDialog", "shareDialog", "resourceDialog"]) {
@@ -1628,6 +1759,10 @@ function setupDialogs() {
       if (id === "resourceDialog" && state.formDirty &&
           !confirm("表单有未保存的修改，确定放弃并关闭吗？")) return;
       dlg.close();
+    });
+    dlg.addEventListener("close", () => {
+      if (id === "resourceDialog") closeTagPanel();
+      unlockBodyScroll();
     });
     dlg.addEventListener("cancel", (e) => {
       // Esc：编辑表单有未保存修改时先确认

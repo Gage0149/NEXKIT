@@ -31,7 +31,7 @@ const MERGE_COLUMNS = [
 async function diagnostics(env) {
   const out = {
     ok: true,
-    version: '2.1.0',
+    version: '2.2.0',
     env: {
       FEISHU_APP_ID: Boolean(env.FEISHU_APP_ID),
       FEISHU_APP_SECRET: Boolean(env.FEISHU_APP_SECRET),
@@ -118,32 +118,86 @@ function originAllowed(req) {
 
 
 /**
- * Write a record to Feishu, surviving unknown multi-select tag options.
- * Feishu rejects the whole write with MultiSelectFieldConvFail when 标签
- * contains a value that is not an existing option of the multi-select
- * field (new tags typed in the admin form). Retry once keeping only
- * tags that exist as options, and report the dropped ones in Chinese
- * so Carter knows to add the option in Feishu first.
+ * Write a record to Feishu, surviving select values Feishu doesn't know.
+ *
+ * Root cause of "修改无法保存" (v2.2): the v1.4 path only retried after
+ * a MultiSelectFieldConvFail, matching on the English msg text and
+ * re-sending the filtered tags (possibly an empty array, which Feishu
+ * also rejects) — so the retry failed with the same error and the whole
+ * edit was lost. Now we pre-validate every select field against the
+ * table's real options BEFORE writing:
+ *   - unknown 标签 are dropped (listed in the warning),
+ *   - unknown 资源分类 / publish status become empty (未分类/未设置),
+ * and if Feishu still rejects a select conversion (options changed
+ * under us, meta unavailable), we fall back progressively: filtered
+ * values -> select fields nulled -> select fields omitted. The rest of
+ * the edit always saves; only a non-select Feishu error fails the save,
+ * surfaced in Chinese with the field named.
  */
+const SELECT_FIELDS = [
+  ['资源分类', 'categories', '分类'],
+  ['🍠小红书', 'xhs', '小红书发布状态'],
+  ['🐟咸鱼', 'xianyu', '闲鱼发布状态'],
+  ['✖︎ Twitter', 'twitter', 'Twitter 发布状态'],
+];
+
+function isSelectConvFail(e) {
+  return e?.feishuErrCode === 1254062 || e?.feishuErrCode === 1254063 ||
+    /MultiSelectFieldConvFail|SingleSelectFieldConvFail/i
+      .test(e?.feishuCode || e?.message || '');
+}
+
 async function writeRecord(env, method, path, fields) {
+  const warnings = [];
+  let out = { ...fields };
+  let meta = null;
+  try { meta = await fieldOptions(env); } catch { /* fallbacks below */ }
+  if (meta) {
+    const tags = out['标签'];
+    if (Array.isArray(tags) && meta.tags?.length) {
+      const dropped = tags.filter((t) => !meta.tags.includes(t));
+      if (dropped.length) {
+        out['标签'] = tags.filter((t) => meta.tags.includes(t));
+        warnings.push(
+          `标签「${dropped.join('、')}」不在飞书「标签」多选选项中，未能写入。` +
+          '请先在飞书表格的「标签」字段里添加这些选项，再编辑这条资源补上。');
+      }
+    }
+    for (const [field, key, label] of SELECT_FIELDS) {
+      const value = out[field];
+      if (value && meta[key]?.length && !meta[key].includes(value)) {
+        warnings.push(
+          `${label}「${value}」不在飞书「${field}」选项中，已按未设置保存。` +
+          `请先在飞书表格的「${field}」字段里添加该选项。`);
+        out[field] = null;
+      }
+    }
+  }
+  // Feishu rejects an empty array for multi-select; null clears it.
+  if (Array.isArray(out['标签']) && !out['标签'].length) out['标签'] = null;
   try {
-    return { data: await feishuRequest(env, method, path, { fields }), warning: '' };
+    const data = await feishuRequest(env, method, path, { fields: out });
+    return { data, warning: warnings.length ? '已保存，但' + warnings.join('；') : '' };
   } catch (e) {
-    const tags = fields['标签'];
-    if (!/MultiSelectFieldConvFail/i.test(e.feishuCode || e.message || '') ||
-        !Array.isArray(tags) || !tags.length)
-      throw e;
-    let known = [];
-    try { known = (await fieldOptions(env)).tags || []; } catch { /* keep [] */ }
-    const keep = tags.filter((t) => known.includes(t));
-    const dropped = tags.filter((t) => !known.includes(t));
-    const retryFields = { ...fields, '标签': keep };
-    const data = await feishuRequest(env, method, path, { fields: retryFields });
-    const warning = dropped.length
-      ? `已保存，但标签「${dropped.join('、')}」不在飞书「标签」多选选项中，未能写入。` +
-        '请先在飞书表格的「标签」字段里添加这些选项，再编辑这条资源补上。'
-      : '已保存，但标签未能写入飞书（多选字段格式问题），请检查飞书「标签」字段设置。';
-    return { data, warning };
+    if (!isSelectConvFail(e)) throw e;
+    // Options changed between meta read and write (or meta unavailable):
+    // strip select values so the rest of the edit still lands.
+    const nulled = { ...out, '标签': null };
+    for (const [field] of SELECT_FIELDS) if (field in nulled) nulled[field] = null;
+    try {
+      const data = await feishuRequest(env, method, path, { fields: nulled });
+      return { data, warning: '已保存，但标签/分类/发布状态中有飞书选项不存在的值，' +
+        '这几项已清空保存；请在飞书表格里确认选项后再编辑补上。' +
+        (warnings.length ? '（' + warnings.join('；') + '）' : '') };
+    } catch (e2) {
+      if (!isSelectConvFail(e2)) throw e2;
+      const omitted = { ...out };
+      delete omitted['标签'];
+      for (const [field] of SELECT_FIELDS) delete omitted[field];
+      const data = await feishuRequest(env, method, path, { fields: omitted });
+      return { data, warning: '已保存，但标签/分类/发布状态未能写入飞书' +
+        '（选项与表格不一致），其余内容已保存；请检查飞书字段选项后重新编辑。' };
+    }
   }
 }
 

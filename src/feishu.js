@@ -35,13 +35,23 @@ const FEISHU_ERROR_ZH = [
   [/rate limit|too many/i, '飞书接口请求太频繁，请稍后再试'],
 ];
 
-/** Map raw Feishu errors to plain Chinese; raw code kept on err.feishuCode. */
-export function feishuError(msg, status) {
+const FEISHU_CODE_ZH = {
+  1254060: '文本字段格式不符合飞书表格要求',
+  1254062: '单选字段里有飞书中不存在的选项',
+  1254063: '标签里有飞书多选字段中不存在的选项',
+};
+
+/** Map raw Feishu errors to plain Chinese; raw msg + numeric code kept
+ *  on err.feishuCode / err.feishuErrCode (msg alone is not reliable:
+ *  it may be the English name or a Chinese description). */
+export function feishuError(msg, status, code) {
   const raw = String(msg || '');
   const hit = FEISHU_ERROR_ZH.find(([re]) => re.test(raw));
-  const err = new Error(hit ? hit[1] : (raw && !/^[A-Za-z]+$/.test(raw)
-    ? raw : `飞书接口请求失败${status ? `（HTTP ${status}）` : ''}，请稍后重试`));
+  const err = new Error(FEISHU_CODE_ZH[code] || (hit ? hit[1]
+    : (raw && !/^[A-Za-z]+$/.test(raw)
+      ? raw : `飞书接口请求失败${status ? `（HTTP ${status}）` : ''}，请稍后重试`)));
   err.feishuCode = raw;
+  err.feishuErrCode = Number(code) || 0;
   err.feishuStatus = status || 0;
   return err;
 }
@@ -54,7 +64,7 @@ export async function feishuRequest(env, method, path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok || d.code !== 0) throw feishuError(d.msg, r.status);
+  if (!r.ok || d.code !== 0) throw feishuError(d.msg, r.status, d.code);
   return d.data || {};
 }
 
@@ -115,7 +125,13 @@ export async function fieldOptions(env) {
     const field = (d.items || []).find((f) => f.field_name === name);
     return (field?.property?.options || []).map((o) => o.name).filter(Boolean);
   };
-  return { categories: optionsOf('资源分类'), tags: optionsOf('标签') };
+  return {
+    categories: optionsOf('资源分类'),
+    tags: optionsOf('标签'),
+    xhs: optionsOf('🍠小红书'),
+    xianyu: optionsOf('🐟咸鱼'),
+    twitter: optionsOf('✖︎ Twitter'),
+  };
 }
 
 /* ---------- write whitelist + type normalization (unchanged from v1.5) ---------- */

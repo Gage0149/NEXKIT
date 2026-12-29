@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#101827">
   <title>NEXKIT · 资源管理</title>
-  <link rel="icon" href="/assets/favicon.png?v=2.1.0" type="image/png">
-  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2.1.0">
-  <link rel="stylesheet" href="/assets/style.css?v=2.1.0">
+  <link rel="icon" href="/assets/favicon.png?v=2.2.0" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2.2.0">
+  <link rel="stylesheet" href="/assets/style.css?v=2.2.0">
 </head>
 <body>
   <div id="appView" class="app hidden">
     <header class="menubar">
-      <div class="brand"><img class="brand-logo" src="/assets/logo.png?v=2.1.0" alt="NEXKIT logo" width="36" height="36"><span>NEXKIT</span></div>
+      <div class="brand"><img class="brand-logo" src="/assets/logo.png?v=2.2.0" alt="NEXKIT logo" width="36" height="36"><span>NEXKIT</span></div>
       <nav class="menu-nav" aria-label="主菜单">
         <button class="nav-item active" data-main-tab="resources"><span>▦</span> 资源管理</button>
         <button class="nav-item" data-main-tab="pan"><span>🔗</span> 分享与统计</button>
@@ -127,7 +127,20 @@
         <label><span class="field-label">资源编号 <em class="req" aria-hidden="true">*</em></span><input id="fieldResourceId" required maxlength="40" placeholder="例如 VES-00015"></label>
         <label>资源分类（单选）<select id="fieldCategory"><option value="">未分类</option></select></label>
         <label class="wide"><span class="field-label">资源名称 <em class="req" aria-hidden="true">*</em></span><input id="fieldName" required maxlength="200" placeholder="输入资源名称"></label>
-        <label class="wide">标签（多选，逗号分隔）<input id="fieldTags" list="tagOptions" maxlength="500" placeholder="例如：AI绘画, 提示词, 教程"><datalist id="tagOptions"></datalist></label>
+        <div class="wide tag-field">
+          <span class="field-label">标签（多选）</span>
+          <div class="tag-picker" id="tagPicker">
+            <button type="button" class="tag-picker-field" id="tagPickerField" aria-haspopup="true" aria-expanded="false">
+              <span class="tag-selected" id="tagSelected"><span class="tag-placeholder">点击选择标签，可多选</span></span>
+              <span class="tag-caret" aria-hidden="true">▾</span>
+            </button>
+            <div class="tag-panel hidden" id="tagPanel">
+              <input id="tagSearch" type="search" placeholder="搜索标签，或输入新标签后按回车添加" autocomplete="off">
+              <div class="tag-options" id="tagOptions"></div>
+              <p class="tag-panel-hint" id="tagPanelHint">点标签选中/取消。新标签需先在飞书「标签」字段添加选项，否则保存时会被跳过并提示。</p>
+            </div>
+          </div>
+        </div>
         <label class="wide">资源简介<textarea id="fieldDescription" maxlength="3000" rows="3" placeholder="简单介绍资源内容"></textarea></label>
         <p class="wide form-note hidden" id="editorShortLink"></p>
         <label class="wide">夸克网盘链接（超链接）<input id="fieldQuarkUrl" type="url" placeholder="https://pan.quark.cn/..."><small class="field-hint">链接失效时在这里换新链接，保存后短链接不变，访客打开原来的短链就能拿到新链接。</small></label>
@@ -155,6 +168,6 @@
     <div class="modal-actions"><button type="button" class="btn ghost" id="closeShare2">关闭</button></div>
   </dialog>
   <div id="toast" class="toast" role="status"></div>
-  <script src="/assets/app.js?v=2.1.0" defer></script>
+  <script src="/assets/app.js?v=2.2.0" defer></script>
 </body>
 </html>
