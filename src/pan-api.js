@@ -6,6 +6,7 @@ import { json, safeURL } from './common.js';
 import {
   query, first, run, create, alias, aliasTaken, parse, getResource,
   getLinks, getAliases, updateResource, softDelete, rotateAlias, settings,
+  invalidateSettings,
   migrateRandomPrimaries, ensureRandomPrimary,
 } from './data.js';
 
@@ -358,6 +359,7 @@ async function saveSettings(env, body) {
     env.DB.prepare(
       'INSERT INTO site_settings(key,value) VALUES(?,?) ' +
       'ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key, value)));
+  invalidateSettings(); // share pages pick up new settings at once
   return values;
 }
 

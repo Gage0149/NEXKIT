@@ -231,11 +231,19 @@ export function recordData(env, record) {
 }
 
 /* ---------- cover attachment proxy / upload ---------- */
-export async function downloadCover(env, fileToken, extra = '') {
+export async function downloadCover(env, fileToken, extra = '', width = 0) {
   let url = `${FEISHU}/drive/v1/medias/${encodeURIComponent(fileToken)}/download`;
   if (extra) url += `?extra=${encodeURIComponent(extra)}`;
   const token = await feishuToken(env);
-  return fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  const init = { headers: { Authorization: `Bearer ${token}` } };
+  // Opportunistic edge resize: covers are often multi-MB PNGs shown at
+  // ~600px (share page) / ~400px (admin grid). cf.image only takes
+  // effect when Image Transformations are enabled on the zone
+  // (dashboard → Images → Transformations); when disabled Cloudflare
+  // ignores it and returns the original, and coverResponse falls back
+  // to a plain fetch if the transformed response is not an image.
+  if (width) init.cf = { image: { width, quality: 82, format: 'auto', fit: 'scale-down' } };
+  return fetch(url, init);
 }
 
 export async function looksLikeImage(file) {
@@ -279,14 +287,14 @@ export async function uploadCover(env, file) {
  * stale-while-revalidate. First view still fetches from Feishu once.
  */
 export async function coverResponse(env, fileToken, extra = '', ctx = null,
-                                    { publicCache = false } = {}) {
+                                    { publicCache = false, width = 0 } = {}) {
   const cacheControl = publicCache
     ? 'public, max-age=86400, stale-while-revalidate=604800, immutable'
     : 'private, max-age=86400, stale-while-revalidate=604800';
   const cache = globalThis.caches?.default || null;
   const cacheKey = new Request(
     `https://cover-cache.nexkit.internal/${encodeURIComponent(fileToken)}` +
-    (extra ? `?e=${encodeURIComponent(extra)}` : ''));
+    `?w=${width || 0}` + (extra ? `&e=${encodeURIComponent(extra)}` : ''));
   if (cache) {
     try {
       const hit = await cache.match(cacheKey);
@@ -298,14 +306,17 @@ export async function coverResponse(env, fileToken, extra = '', ctx = null,
       }
     } catch { /* cache unavailable: fall through to Feishu */ }
   }
-  const upstream = await downloadCover(env, fileToken, extra);
+  let upstream = await downloadCover(env, fileToken, extra, width);
+  const upstreamType = upstream.headers.get('Content-Type') || '';
+  if (width && (!upstream.ok || !upstreamType.startsWith('image/')))
+    upstream = await downloadCover(env, fileToken, extra); // resize unavailable: original
   if (!upstream.ok) return upstream;
   const headers = new Headers();
   headers.set('Content-Type',
     upstream.headers.get('Content-Type') || 'image/jpeg');
   headers.set('Cache-Control', cacheControl);
   headers.set('X-Content-Type-Options', 'nosniff');
-  headers.set('ETag', `"${fileToken}"`);
+  headers.set('ETag', `"${fileToken}-w${width || 0}"`);
   headers.set('X-Cover-Cache', 'MISS');
   const body = await upstream.arrayBuffer();
   const res = new Response(body, { status: 200, headers });

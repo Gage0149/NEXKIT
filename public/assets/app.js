@@ -98,10 +98,30 @@ function coverInfo(value) {
   const url = x.url || x.tmp_url || x.download_url;
   return url ? { url } : null;
 }
-function coverSrc(cover) {
+function coverSrc(cover, width = 480) {
+  // v2.0: request a width-limited variant (grid 480 / detail 800) so
+  // multi-MB original covers don't cross a slow link at full size.
   if (!cover) return "";
-  if (cover.token) return `/api/covers/${encodeURIComponent(cover.token)}${cover.extra ? "?extra=" + encodeURIComponent(cover.extra) : ""}`;
+  if (cover.token) return `/api/covers/${encodeURIComponent(cover.token)}?w=${width}${cover.extra ? "&extra=" + encodeURIComponent(cover.extra) : ""}`;
   return cover.url || "";
+}
+/* v2.0: shrink covers in the browser before upload (max 1200px,
+   JPEG q0.82) so the copy stored in Feishu is ~100-200KB instead of
+   several MB. Falls back to the original file on any failure. */
+async function compressCover(file) {
+  try {
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size < 300 * 1024) return file;
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1200 / bmp.width);
+    if (scale === 1 && file.type === "image/jpeg") return file;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.82));
+    if (!blob || blob.size >= file.size) return file;
+    return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch { return file; }
 }
 function toMs(v) {
   if (v == null || v === "") return 0;
@@ -517,7 +537,7 @@ function openDetail(r) {
       </div><p class="muted tiny">正在加载今日 / 昨日 / 近7天 / 近30天 / 最近1小时数据…</p></div>
     </div>`;
   $("#detailBody").innerHTML = `
-    ${r.cover ? `<img class="detail-cover" src="${esc(coverSrc(r.cover))}" alt="${esc(r.name)}" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
+    ${r.cover ? `<img class="detail-cover" src="${esc(coverSrc(r.cover, 800))}" alt="${esc(r.name)}" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
     <div class="chips">
       <span class="chip">${esc(r.resourceId || "无编号")}</span>
       <span class="chip">${esc(r.category || "未分类")}</span>
@@ -720,7 +740,7 @@ async function saveResource(e) {
       state.editing = { id: recordId, resourceId, name, cover: null, tags: fields["标签"] };
     }
     if (file) {
-      const fd = new FormData(); fd.append("file", file);
+      const fd = new FormData(); fd.append("file", await compressCover(file));
       const up = await fetch("/api/resources/" + encodeURIComponent(recordId) + "/cover",
         { method: "POST", body: fd, credentials: "same-origin" });
       const ud = await up.json().catch(() => ({ error: "封面上传响应无法解析" }));

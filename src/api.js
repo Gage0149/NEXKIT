@@ -31,7 +31,7 @@ const MERGE_COLUMNS = [
 async function diagnostics(env) {
   const out = {
     ok: true,
-    version: '1.9.0',
+    version: '2.1.0',
     env: {
       FEISHU_APP_ID: Boolean(env.FEISHU_APP_ID),
       FEISHU_APP_SECRET: Boolean(env.FEISHU_APP_SECRET),
@@ -222,7 +222,8 @@ export async function apiHandler(req, env, url, ctx = null) {
     try {
       const extra = url.searchParams.get('extra') || '';
       if (extra.length > 4000) return json({ error: '附件权限参数过长' }, 400);
-      const res = await coverResponse(env, coverMatch[1], extra, ctx);
+      const w = [480, 800].includes(+url.searchParams.get('w')) ? +url.searchParams.get('w') : 0;
+      const res = await coverResponse(env, coverMatch[1], extra, ctx, { width: w });
       if (!res.ok)
         return json({ error: `飞书封面读取失败（HTTP ${res.status}）` }, res.status);
       return res;

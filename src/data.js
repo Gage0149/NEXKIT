@@ -37,8 +37,12 @@ export function withPwd(url,pwd){
  catch{return url+(url.includes('?')?'&':'?')+'pwd='+encodeURIComponent(pwd);}
 }
 export function target(l){return withPwd(providers[l.platform][1]+l.share_id,l.pwd)}
+/* v2.1: settings are read fresh from D1 on every request (no cache),
+ * so 分享设置 edits take effect on share pages immediately. */
+export function invalidateSettings(){/* kept for callers; nothing cached */}
 export async function settings(e){
- try{const rows=await query(e,'SELECT key,value FROM site_settings');return Object.fromEntries(rows.map(x=>[x.key,x.value]));}
+ try{const rows=await query(e,'SELECT key,value FROM site_settings');
+  return Object.fromEntries(rows.map(x=>[x.key,x.value]));}
  catch{return {};} // pre-migration / missing table: fall back to env vars in callers
 }
 export const CHANNELS=['小红书','闲鱼','抖音','X','微信'];
@@ -219,9 +223,13 @@ export function detectApp(ua=''){
  if(/MicroMessenger/i.test(ua))return '微信内';
  return '';
 }
+/** Crawlers/link-preview fetchers shouldn't inflate 访问/打开 counts. */
+export const isBot=(ua='')=>/bot|crawler|spider|slurp|bingpreview|facebookexternalhit|twitterbot|telegrambot|whatsapp|discordbot|preview|headless|lighthouse|pingdom|uptimerobot/i.test(ua);
 export async function record(req,e,id,platform,kind,channel){
  if(!e.VISITOR_SECRET)return;
- const ua=req.headers.get('User-Agent')||'',day=new Date(Date.now()+28800000).toISOString().slice(0,10);
+ const ua=req.headers.get('User-Agent')||'';
+ if(isBot(ua))return;
+ const day=new Date(Date.now()+28800000).toISOString().slice(0,10);
  const visitor=await hash(e.VISITOR_SECRET+'|'+day+'|'+(req.headers.get('CF-Connecting-IP')||'')+'|'+ua);
  const app=detectApp(ua);
  let source=app||'直接/未知';

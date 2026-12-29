@@ -203,16 +203,16 @@ test('merged worker end-to-end (mock D1 + mock Feishu)', async (t) => {
       const body = await page.text();
       assert.match(body, /夸克网盘/);
       assert.match(body, /百度网盘/);
-      assert.match(body, /<img class="panLogo" src="\/assets\/quark-logo\.png" alt="夸克网盘 logo"/);
-      assert.match(body, /<img class="panLogo" src="\/assets\/baidu-logo\.png" alt="百度网盘 logo"/);
+      assert.match(body, /<img class="panLogo" src="\/assets\/quark-logo\.png\?v=[\d.]+" alt="夸克网盘 logo"/);
+      assert.match(body, /<img class="panLogo" src="\/assets\/baidu-logo\.png\?v=[\d.]+" alt="百度网盘 logo"/);
       assert.match(body, /max-width:600px/);
       assert.match(body, /class="diskGrid"/);
       assert.match(body, /grid-template-columns:1fr 1fr/);
       assert.doesNotMatch(body, /提取码|codeCopy/);
       // copy target carries ?pwd= so the pan page auto-fills the code
       assert.match(body, /data-value="https:\/\/pan\.quark\.cn\/s\/oldquark\?pwd=1111"/);
-      assert.match(body, /src="\/assets\/logo\.png"/);
-      assert.match(body, /rel="icon" href="\/assets\/favicon\.png"/);
+      assert.match(body, /src="\/assets\/logo\.png\?v=[\d.]+"/);
+      assert.match(body, /rel="icon" href="\/assets\/favicon\.png\?v=[\d.]+"/);
       assert.doesNotMatch(body, /第三方|非网盘官方/);
       const legacy = await call(env, '/s/oldquark');
       assert.equal(legacy.status, 200);

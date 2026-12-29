@@ -27,12 +27,13 @@ test('logo assets exist and are referenced everywhere', () => {
                    'public/assets/apple-touch-icon.png'])
     assert.ok(existsSync(new URL(f, root)), f);
   const index = read('public/index.html');
-  assert.match(index, /src="\/assets\/logo\.png"/);
-  assert.match(index, /rel="icon" href="\/assets\/favicon\.png"/);
-  assert.match(read('src/login.js'), /src="\/assets\/logo\.png"/);
-  assert.match(read('src/login.js'), /rel="icon" href="\/assets\/favicon\.png"/);
-  assert.match(read('src/public.js'), /src="\/assets\/logo\.png"/);
-  assert.match(read('src/common.js'), /\/assets\/favicon\.png/);
+  // v2.0: asset URLs carry ?v= for immutable caching
+  assert.match(index, /src="\/assets\/logo\.png\?v=[\d.]+"/);
+  assert.match(index, /rel="icon" href="\/assets\/favicon\.png\?v=[\d.]+"/);
+  assert.match(read('src/login.js'), /src="\/assets\/logo\.png\?v=[\d.]+"/);
+  assert.match(read('src/login.js'), /rel="icon" href="\/assets\/favicon\.png\?v=[\d.]+"/);
+  assert.match(read('src/public.js'), /asset\('logo\.png'\)/);
+  assert.match(read('src/common.js'), /asset\('favicon\.png'\)/);
 });
 
 test('admin resource page uses top menu bar, no sidebar', () => {

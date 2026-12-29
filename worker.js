@@ -12,7 +12,7 @@
 // Everything else falls through to static assets.
 
 import { login, logout } from './src/login.js';
-import { html, json, authorized, headers } from './src/common.js';
+import { html, json, authorized, headers, asset } from './src/common.js';
 import { first } from './src/data.js';
 import { landing } from './src/public.js';
 import { apiHandler } from './src/api.js';
@@ -20,7 +20,7 @@ import { coverResponse } from './src/feishu.js';
 
 const SHARE_ROUTE = /^\/(r|s|quark|baidu|uc|xunlei|123)\/[\w-]+$/;
 
-async function coverProxy(req, env, code, ctx) {
+async function coverProxy(req, env, code, ctx, width = 0) {
   const row = await first(env,
     `SELECT code, cover_file_token, cover_extra FROM resources
      WHERE (code=? OR id=?) AND enabled=1 AND deleted_at IS NULL`,
@@ -29,7 +29,7 @@ async function coverProxy(req, env, code, ctx) {
     return new Response('Not found', { status: 404, headers });
   // Edge-cached by file_token (changes when the cover changes).
   const res = await coverResponse(
-    env, row.cover_file_token, row.cover_extra || '', ctx, { publicCache: true });
+    env, row.cover_file_token, row.cover_extra || '', ctx, { publicCache: true, width });
   if (!res.ok)
     return new Response('Cover unavailable', { status: 502, headers });
   return res;
@@ -47,7 +47,7 @@ export default {
           { headers: { ...headers, 'Content-Type': 'text/plain; charset=utf-8' } });
       if (path === '/favicon.ico')
         return new Response(null,
-          { status: 303, headers: { ...headers, Location: '/assets/favicon.png' } });
+          { status: 303, headers: { ...headers, Location: asset('favicon.png') } });
 
       if (path === '/admin/login') return await login(req, env, u);
       if (path === '/admin/logout') return await logout(req, env, u);
@@ -55,8 +55,10 @@ export default {
       if (path.startsWith('/api/')) return await apiHandler(req, env, u, ctx);
 
       const cover = path.match(/^\/cover\/([\w-]+)$/);
-      if (cover && (req.method === 'GET' || req.method === 'HEAD'))
-        return await coverProxy(req, env, decodeURIComponent(cover[1]), ctx);
+      if (cover && (req.method === 'GET' || req.method === 'HEAD')) {
+        const w = [480, 800].includes(+u.searchParams.get('w')) ? +u.searchParams.get('w') : 0;
+        return await coverProxy(req, env, decodeURIComponent(cover[1]), ctx, w);
+      }
 
       if (SHARE_ROUTE.test(path)) return await landing(req, env, ctx, u);
 

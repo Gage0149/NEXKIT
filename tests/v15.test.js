@@ -38,7 +38,7 @@ test('required asterisk inline, card click, modal close hooks', () => {
   assert.match(app, /未保存的修改/);
   const css = read('public/assets/style.css');
   assert.match(css, /\.field-label\{display:inline-flex;align-items:center/);
-  assert.match(css, /\.modal-head\{position:sticky;top:0/);
+  assert.match(css, /\.modal-close\{position:sticky;top:12px/, 'v2.1: only × fixed, title scrolls');
   assert.match(css, /\.resource-card\{cursor:pointer\}/);
 });
 

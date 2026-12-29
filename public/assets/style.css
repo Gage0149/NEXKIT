@@ -144,12 +144,17 @@ dialog.modal{margin:auto;inset:0;box-sizing:border-box;max-width:calc(100vw - 24
 #resourceTable tr[data-card-id]{cursor:pointer}
 #resourceTable tr[data-card-id]:hover{background:#f6f8ff}
 dialog.modal{position:relative}
-.modal-head{position:sticky;top:0;z-index:5;background:#fff;padding:2px 0 12px;margin-bottom:14px}
-.modal-head .icon-btn{position:sticky;top:0;flex:none;box-shadow:0 2px 8px rgba(25,39,75,.12)}
-.detail-modal .modal-head{margin:-6px -2px 10px;padding:6px 2px 12px}
-#shareDialog .modal-head{margin:-6px -2px 10px;padding:6px 2px 12px}
-#resourceDialog .modal-head{top:-28px;margin:-8px -4px 14px;padding:14px 4px 12px}
-@media(max-width:720px){#resourceDialog .modal-head{top:-20px}}
+/* v2.1: only the × button stays fixed (sticky, direct child of the
+   scrolling dialog/form); title, cover and content scroll normally
+   underneath — the old sticky .modal-head pinned the title over the
+   cover thumbnails while scrolling. */
+.modal-head{padding:2px 48px 12px 0;margin-bottom:14px}
+.modal-close{position:sticky;top:12px;float:right;z-index:20;width:36px;height:36px;border-radius:50%;background:#fff;border:1px solid var(--line);box-shadow:0 2px 10px rgba(25,39,75,.18);font-size:22px;line-height:1;cursor:pointer}
+.modal-close:hover{background:#f1f3f7;color:var(--ink)}
+.detail-modal .modal-head{margin:-6px -2px 10px;padding:6px 48px 12px 2px}
+#shareDialog .modal-head{margin:-6px -2px 10px;padding:6px 48px 12px 2px}
+#resourceDialog .modal-head{margin:-8px -4px 14px;padding:14px 48px 12px 4px}
+#resourceDialog .modal-close{top:16px}
 /* 分享与统计 / 设置面板 */
 .pan-subtabs{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 18px}
 .pan-subtab{border:1.5px solid #a9bde8;background:#fff;color:#24365e;border-radius:999px;padding:8px 16px;font-weight:650;font-size:13px}

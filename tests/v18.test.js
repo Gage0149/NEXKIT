@@ -103,7 +103,8 @@ test('ensureShare rotates code primary to random; legacy + old channel keep work
   assert.equal(again.alias, share.alias);
   assert.deepEqual(again.channels, share.channels);
 
-  // both random and legacy code links resolve to the same resource
+  // both random and legacy code links resolve to the same resource;
+  // v2.1 counts views server-side on the GET itself (no page cache)
   for (const path of ['/r/' + share.alias, '/r/VES-00018', '/r/oldchan99']) {
     const page = await call(path);
     assert.equal(page.status, 200, path);

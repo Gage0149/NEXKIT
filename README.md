@@ -1,4 +1,91 @@
-# NEXKIT 合并版 v1.9.0 · 一个 Worker、一个后台、一个页面
+# NEXKIT 合并版 v2.1.0 · 一个 Worker、一个后台、一个页面
+
+## v2.1.0 变更（取消资源缓存 + 弹窗标题修复：从 v2.0 升级只覆盖代码，不用跑 SQL、不用改 Secret）
+
+- **取消分享页缓存**：按要求移除 v2.0 的分享页边缘 HTML 缓存
+  （60 秒 + stale-while-revalidate）和站点设置 60 秒内存缓存。
+  现在每次打开分享页都实时从数据库渲染，改标题、换网盘链接、
+  改分享设置后**立即生效**，不用等缓存过期。访问计数恢复为
+  服务端在打开页面时记一次（爬虫/预览不计、后台预览不计），
+  页面不再发 beacon，不会重复计数。
+- **还保留的缓存**（只缓存文件本身，不缓存资源内容）：静态
+  资源（JS/CSS/Logo）一年 immutable + 版本号，升级自动换新；
+  封面图片字节按 file_token 缓存，换封面自动失效。这两项是
+  国内访问速度的主要保障，不影响内容实时性。
+- **弹窗标题不再粘住**：详情/分享/编辑弹窗以前整个标题栏
+  sticky 固定，滚动时标题压在封面缩略图上。现在只有右上角
+  × 关闭按钮固定（白色圆形、始终可见可点），标题、封面和
+  内容正常滚动。点空白关闭、Esc 关闭、编辑未保存确认不变。
+- 升级覆盖：`src/public.js`、`src/data.js`、`src/common.js`、
+  `src/api.js`、`src/login.js`、`public/index.html`、
+  `public/assets/style.css`、`package.json`、`README.md`
+  （`tests/` 可选，含新增 v21.test.js）；**`wrangler.toml`
+  不要覆盖**（保留你已填的 `database_id`）。
+
+## v2.0.0 变更（性能包：从 v1.9 升级只覆盖代码，不用跑 SQL、不用改 Secret）
+
+背景：国内直连慢、开代理快。根源是 Cloudflare 免费版在中国大陆
+**没有节点**，直连流量要绕道境外节点（常见香港/日本/新加坡，
+拥堵时更远）；代理出口离境外节点近，所以快。这一层免费方案
+改不了，本版做的是把「字节数 × 往返次数」压到最低，让慢链路
+少受罪，尤其是访客打开的分享页。实测优化前：分享页 HTML 约
+3KB（压缩后），但封面原图可达 **3MB**（1672px PNG 只显示
+600px 宽），Logo 56KB，后台 JS/CSS 每次访问都要重新校验。
+
+- **分享页边缘缓存**：渲染好的分享页在 Cloudflare 边缘缓存
+  60 秒（+300 秒 stale-while-revalidate），重复访问不再走
+  Worker+D1。访问计数改由页面自己发 beacon 上报
+  （`POST ?action=view`），缓存命中/未命中都只记一次，不重复；
+  爬虫/链接预览的 User-Agent 不再计入访问。代价：无 JS 的
+  客户端不计访问（更接近真实访客）；改标题/链接/设置后，
+  已缓存的分享页最多约 60 秒后更新。打开/复制/加群计数不变。
+- **封面瘦身**：分享页请求 800px 宽变体、后台网格 480px、
+  详情 800px（`?w=` 参数）。Worker 会尝试 Cloudflare 边缘
+  缩放（需在后台开启 Images → Transformations，见下）；
+  未开启时自动回退原图，行为与旧版一致。另外后台上传封面时
+  先在浏览器压缩到最长边 1200px、JPEG 约 100–200KB 再存
+  飞书，新封面从源头变小。已有大封面建议重新上传一次。
+- **静态资源长缓存**：`/assets/*` 一年 immutable 缓存，页面
+  引用带 `?v=2.0.0` 版本号，升级自动换新；重复打开后台
+  不再为 JS/CSS/Logo 发网络请求。Logo 56KB→4.8KB、
+  apple-touch-icon 30KB→5KB、favicon 6.3KB→2.3KB
+  （160px 量化 PNG，显示尺寸 30–76px 足够清晰）。
+- **减少往返**：分享页零外部 CSS/JS（内联），预连接
+  pan.quark.cn / pan.baidu.com（点「打开」省握手），
+  Link preload 封面与 Logo（配合 Early Hints 更佳），
+  站点设置内存缓存 60 秒（保存时立即失效），分享页数据库
+  查询合并为一查别名 + 并行查资源/链接。
+- 升级覆盖：`worker.js`、`src/common.js`、`src/data.js`、
+  `src/feishu.js`、`src/public.js`、`src/api.js`、
+  `src/pan-api.js`、`src/login.js`、`public/_headers`、
+  `public/index.html`、`public/assets/app.js`、
+  `public/assets/logo.png`、`public/assets/favicon.png`、
+  `public/assets/apple-touch-icon.png`、`package.json`、
+  `README.md`（`tests/` 可选，含新增 v20.test.js）；
+  **`wrangler.toml` 不要覆盖**（保留你已填的 `database_id`）。
+
+### 国内访问慢怎么办（诚实版）
+
+先在 Cloudflare 后台把免费开关打开（域名 nexk.top 下）：
+**Speed → Optimization** 里开启 HTTP/3 (with QUIC)、0-RTT
+Connection Resumption、Early Hints；**Caching → Configuration**
+确认 Caching Level 为 Standard、Brotli 开启；
+**Images → Transformations** 开启后封面自动缩放才生效
+（免费额度每月 5000 次唯一变换，本站用量远低于此）。
+Polish 是付费功能，免费版没有，不用找。
+
+方案按成本排序：
+1. **本版优化（免费）**：字节和往返压到最低，慢链路下
+   分享页首屏主要剩封面一张图。治标不治本，绕道还在。
+2. **换域名/优选 IP（不推荐折腾）**：所谓优选 IP 随时
+   失效、可能违反服务条款，维护成本高，不建议。
+3. **Argo Smart Routing（约 $5/月起）**：优化 Cloudflare
+   内部回源路径，对「国内入境到境外节点」这一段帮助有限，
+   性价比低，先别买。
+4. **国内服务器 + ICP 备案 / Cloudflare 中国网络**：
+   真正的大陆节点。Cloudflare 中国网络是企业版+备案，
+   成本高；自建国内服务器要备案、维护和迁移，适合以后
+   做大再考虑。
 
 ## v1.9.0 变更（从 v1.8 升级覆盖代码 + 新增 2 个 Secret，不用跑 SQL）
 
