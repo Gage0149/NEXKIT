@@ -131,6 +131,16 @@ export async function fieldOptions(env) {
     xhs: optionsOf('🍠小红书'),
     xianyu: optionsOf('🐟咸鱼'),
     twitter: optionsOf('✖︎ Twitter'),
+    // v2.3: full field inventory (name + type + option names/ids) so
+    // the save path can drop fields that don't exist in the table
+    // (renamed emoji fields) instead of failing the whole write.
+    fields: (d.items || []).map((f) => ({
+      name: f.field_name,
+      type: f.type,
+      ui_type: f.ui_type || '',
+      options: (f.property?.options || [])
+        .map((o) => ({ name: o.name, id: o.id || '' })).filter((o) => o.name),
+    })).filter((f) => f.name),
   };
 }
 

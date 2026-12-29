@@ -363,3 +363,14 @@ button.tag-chip:hover{border-color:#7d9bf0;background:#e3e9ff}
 .tag-empty{color:var(--muted);font-size:12px;margin:4px 0}
 .tag-panel-hint{color:#8b98b4;font-size:11px;font-weight:400;line-height:1.6;margin:10px 0 0}
 @media(max-width:720px){.tag-options{max-height:168px}.tag-chip{padding:6px 12px}}
+
+/* ===== v2.3 标签全宽对齐 / 分类 chips / 弹窗滚动硬锁定 ===== */
+/* 根因：.wide 只对 label 生效，标签是 div.wide，所以只占半宽 */
+.form-grid>.wide{grid-column:1/-1}
+@media(max-width:720px){.form-grid>.wide{grid-column:auto}}
+.category-field{display:flex;flex-direction:column;gap:8px;font-size:13px;font-weight:650;color:#3d4a63}
+.category-chips{display:flex;flex-wrap:wrap;gap:7px;border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:#fff;box-sizing:border-box;width:100%}
+.tag-picker,.tag-picker-field{width:100%;box-sizing:border-box}
+html.modal-open{overflow:hidden}
+body.modal-open{overflow:hidden;position:fixed;left:0;right:0;width:100%}
+dialog.modal{overscroll-behavior:contain}

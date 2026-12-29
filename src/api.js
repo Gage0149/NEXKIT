@@ -31,7 +31,7 @@ const MERGE_COLUMNS = [
 async function diagnostics(env) {
   const out = {
     ok: true,
-    version: '2.2.0',
+    version: '2.3.0',
     env: {
       FEISHU_APP_ID: Boolean(env.FEISHU_APP_ID),
       FEISHU_APP_SECRET: Boolean(env.FEISHU_APP_SECRET),
@@ -118,21 +118,33 @@ function originAllowed(req) {
 
 
 /**
- * Write a record to Feishu, surviving select values Feishu doesn't know.
+ * Write a record to Feishu, surviving ANY field Feishu rejects.
  *
- * Root cause of "修改无法保存" (v2.2): the v1.4 path only retried after
- * a MultiSelectFieldConvFail, matching on the English msg text and
- * re-sending the filtered tags (possibly an empty array, which Feishu
- * also rejects) — so the retry failed with the same error and the whole
- * edit was lost. Now we pre-validate every select field against the
- * table's real options BEFORE writing:
- *   - unknown 标签 are dropped (listed in the warning),
- *   - unknown 资源分类 / publish status become empty (未分类/未设置),
- * and if Feishu still rejects a select conversion (options changed
- * under us, meta unavailable), we fall back progressively: filtered
- * values -> select fields nulled -> select fields omitted. The rest of
- * the edit always saves; only a non-select Feishu error fails the save,
- * surfaced in Chinese with the field named.
+ * v2.2 pre-validated select options and retried with selects nulled /
+ * omitted, yet Carter still saw 「标签里有飞书多选字段中不存在的选项」
+ * and nothing changed in Feishu. Audit findings (v2.3):
+ *   - The retry only triggered on select-conversion errors and only
+ *     ever dropped select fields. If another field is also rejected
+ *     （网盘链接状态 if it is really a single-select, hyperlink format,
+ *     资源编号 if it is formula/auto-number, a renamed emoji field…),
+ *     every attempt fails and the whole edit is lost.
+ *   - Nulling a select can itself be rejected; omitting preserves the
+ *     old Feishu value and is safer.
+ *   - Publish-status values carry emoji (🟢已发布） while the table
+ *     option may be plain 已发布 (or vice versa); exact matching then
+ *     needlessly clears them. Option matching now normalizes emoji /
+ *     whitespace and writes back the table's exact option name.
+ *
+ * Strategy: pre-validate against real table meta (drop fields that do
+ * not exist in the table, drop/map unknown options), then attempt the
+ * full write; on ANY Feishu field error, progressively bisect/drop
+ * optional field groups — 标签 → 发布状态 → 资源分类 → 网盘链接状态 →
+ * 封面 — then hyperlink format variants ({link,text} → {link} → plain
+ * string), then drop 资源编号 / 资源简介， ending with a core-only
+ * write （名称 + 网盘链接）. The core edit therefore lands unless
+ * Feishu itself is unreachable / permission-denied. Every skipped
+ * field and the Feishu error code/msg are reported to the UI; a save
+ * is never silently lost.
  */
 const SELECT_FIELDS = [
   ['资源分类', 'categories', '分类'],
@@ -140,65 +152,222 @@ const SELECT_FIELDS = [
   ['🐟咸鱼', 'xianyu', '闲鱼发布状态'],
   ['✖︎ Twitter', 'twitter', 'Twitter 发布状态'],
 ];
+const FIELD_LABELS = {
+  '资源编号': '资源编号', '资源名称': '资源名称', '资源简介': '资源简介',
+  '资源分类': '分类', '标签': '标签', '夸克网盘链接': '夸克网盘链接',
+  '百度网盘链接': '百度网盘链接', '网盘链接状态': '网盘链接状态',
+  '资源封面': '封面', '🍠小红书': '小红书发布状态',
+  '🐟咸鱼': '闲鱼发布状态', '✖︎ Twitter': 'Twitter 发布状态',
+};
+// Optional groups dropped cumulatively, in this order, when Feishu
+// rejects a write. Core fields （编号/名称/简介/双盘链接） are only
+// touched by the format-variant / last-resort attempts below.
+const DROP_GROUPS = [
+  ['标签'],
+  ['🍠小红书', '🐟咸鱼', '✖︎ Twitter'],
+  ['资源分类'],
+  ['网盘链接状态'],
+  ['资源封面'],
+];
 
-function isSelectConvFail(e) {
-  return e?.feishuErrCode === 1254062 || e?.feishuErrCode === 1254063 ||
-    /MultiSelectFieldConvFail|SingleSelectFieldConvFail/i
-      .test(e?.feishuCode || e?.message || '');
+/** Normalize an option name for matching: strip emoji/symbols/spaces. */
+function normOption(v) {
+  return String(v || '')
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F\s]/gu, '')
+    .toLowerCase();
+}
+/** Return the table's exact option name matching `value`, or ''. */
+function matchOption(options, value) {
+  if (!value || !options?.length) return '';
+  if (options.includes(value)) return value;
+  const n = normOption(value);
+  return options.find((o) => normOption(o) === n) || '';
+}
+
+/** Errors no field-dropping can fix: fail fast with a clear message. */
+function isFatalFeishuError(e) {
+  const raw = `${e?.feishuCode || ''} ${e?.message || ''}`;
+  return /permission|forbidden|unauthorized|invalid.*token|token.*invalid|not exist|record.*not found|rate limit|too many/i
+    .test(raw);
 }
 
 async function writeRecord(env, method, path, fields) {
-  const warnings = [];
+  const skipped = [];   // human labels of fields/values not written
+  const notes = [];     // detailed Chinese notes for the UI
   let out = { ...fields };
   let meta = null;
-  try { meta = await fieldOptions(env); } catch { /* fallbacks below */ }
+  let metaError = null;
+  try { meta = await fieldOptions(env); } catch (e) { metaError = e; }
   if (meta) {
+    // Drop fields that do not exist in the table at all (renamed
+    // emoji fields are the classic case) instead of failing the write.
+    // Only trust the inventory if it looks complete (contains the
+    // core title field); a partial list must not drop real fields.
+    if (Array.isArray(meta.fields) && meta.fields.length &&
+        meta.fields.some((f) => f.name === '资源名称')) {
+      const present = new Set(meta.fields.map((f) => f.name));
+      for (const key of Object.keys(out)) {
+        if (!present.has(key)) {
+          delete out[key];
+          skipped.push(FIELD_LABELS[key] || key);
+          notes.push(`飞书表格里没有「${key}」字段，这一项未写入`);
+        }
+      }
+    }
     const tags = out['标签'];
     if (Array.isArray(tags) && meta.tags?.length) {
-      const dropped = tags.filter((t) => !meta.tags.includes(t));
+      const kept = [];
+      const dropped = [];
+      for (const t of tags) {
+        const hit = matchOption(meta.tags, t);
+        if (hit) { if (!kept.includes(hit)) kept.push(hit); }
+        else dropped.push(t);
+      }
+      out['标签'] = kept;
       if (dropped.length) {
-        out['标签'] = tags.filter((t) => meta.tags.includes(t));
-        warnings.push(
+        skipped.push(`标签「${dropped.join('、')}」`);
+        notes.push(
           `标签「${dropped.join('、')}」不在飞书「标签」多选选项中，未能写入。` +
-          '请先在飞书表格的「标签」字段里添加这些选项，再编辑这条资源补上。');
+          '请先在飞书表格的「标签」字段里添加这些选项，再编辑这条资源补上');
       }
     }
     for (const [field, key, label] of SELECT_FIELDS) {
       const value = out[field];
-      if (value && meta[key]?.length && !meta[key].includes(value)) {
-        warnings.push(
-          `${label}「${value}」不在飞书「${field}」选项中，已按未设置保存。` +
-          `请先在飞书表格的「${field}」字段里添加该选项。`);
-        out[field] = null;
+      if (value && meta[key]?.length) {
+        const hit = matchOption(meta[key], value);
+        if (hit) out[field] = hit; // write the table's exact option name
+        else {
+          skipped.push(label);
+          notes.push(
+            `${label}「${value}」不在飞书「${field}」选项中，未能写入` +
+            '（飞书里保留原值）。请先在飞书表格里添加该选项');
+          delete out[field];
+        }
       }
     }
   }
   // Feishu rejects an empty array for multi-select; null clears it.
   if (Array.isArray(out['标签']) && !out['标签'].length) out['标签'] = null;
-  try {
-    const data = await feishuRequest(env, method, path, { fields: out });
-    return { data, warning: warnings.length ? '已保存，但' + warnings.join('；') : '' };
-  } catch (e) {
-    if (!isSelectConvFail(e)) throw e;
-    // Options changed between meta read and write (or meta unavailable):
-    // strip select values so the rest of the edit still lands.
-    const nulled = { ...out, '标签': null };
-    for (const [field] of SELECT_FIELDS) if (field in nulled) nulled[field] = null;
+
+  // Build the attempt ladder: full write, cumulative optional-group
+  // drops, hyperlink format variants, then core-only last resorts.
+  const attempts = [];
+  const pushAttempt = (label, f) => {
+    const sig = JSON.stringify(f);
+    if (!attempts.some((a) => a.sig === sig)) attempts.push({ label, fields: f, sig });
+  };
+  pushAttempt('完整写入', out);
+  let cur = { ...out };
+  for (const group of DROP_GROUPS) {
+    if (!group.some((k) => k in cur)) continue;
+    cur = { ...cur };
+    for (const k of group) delete cur[k];
+    pushAttempt(`去掉${group.map((k) => FIELD_LABELS[k] || k).join('/')}`, cur);
+  }
+  // Format variants and core-field drops cross-combine: a variant
+  // that fails for an unrelated reason （编号 formula) must not poison
+  // later attempts, so each branch starts from the post-group base.
+  const linkKeys = ['夸克网盘链接', '百度网盘链接'].filter((k) => cur[k]);
+  const withLinks = (base, mode) => {
+    const f = { ...base };
+    for (const k of linkKeys) {
+      if (!f[k] || typeof f[k] !== 'object') continue;
+      f[k] = mode === 'link' ? { link: f[k].link } : f[k].link;
+    }
+    return f;
+  };
+  const without = (base, ...keys) => {
+    const f = { ...base };
+    for (const k of keys) delete f[k];
+    return f;
+  };
+  if (linkKeys.length) {
+    pushAttempt('超链接只写 link', withLinks(cur, 'link'));
+    pushAttempt('超链接写纯文本', withLinks(cur, 'string'));
+  }
+  const noCode = without(cur, '资源编号');
+  pushAttempt('去掉资源编号', noCode);
+  if (linkKeys.length) {
+    pushAttempt('去掉编号+超链接只写 link', withLinks(noCode, 'link'));
+    pushAttempt('去掉编号+超链接纯文本', withLinks(noCode, 'string'));
+  }
+  const noCodeDesc = without(noCode, '资源简介');
+  pushAttempt('去掉编号/简介', noCodeDesc);
+  if (linkKeys.length) {
+    pushAttempt('去掉编号/简介+超链接只写 link', withLinks(noCodeDesc, 'link'));
+    pushAttempt('去掉编号/简介+超链接纯文本', withLinks(noCodeDesc, 'string'));
+  }
+  const coreOf = (base) => {
+    const core = {};
+    for (const k of ['资源名称', '夸克网盘链接', '百度网盘链接'])
+      if (k in base) core[k] = base[k];
+    return core;
+  };
+  pushAttempt('只写核心字段', coreOf(noCodeDesc));
+  if (linkKeys.length) {
+    pushAttempt('核心字段+超链接只写 link', coreOf(withLinks(noCodeDesc, 'link')));
+    pushAttempt('核心字段+超链接纯文本', coreOf(withLinks(noCodeDesc, 'string')));
+  }
+  if ('资源名称' in cur) pushAttempt('只写资源名称', { '资源名称': cur['资源名称'] });
+
+  let lastError = null;
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
     try {
-      const data = await feishuRequest(env, method, path, { fields: nulled });
-      return { data, warning: '已保存，但标签/分类/发布状态中有飞书选项不存在的值，' +
-        '这几项已清空保存；请在飞书表格里确认选项后再编辑补上。' +
-        (warnings.length ? '（' + warnings.join('；') + '）' : '') };
-    } catch (e2) {
-      if (!isSelectConvFail(e2)) throw e2;
-      const omitted = { ...out };
-      delete omitted['标签'];
-      for (const [field] of SELECT_FIELDS) delete omitted[field];
-      const data = await feishuRequest(env, method, path, { fields: omitted });
-      return { data, warning: '已保存，但标签/分类/发布状态未能写入飞书' +
-        '（选项与表格不一致），其余内容已保存；请检查飞书字段选项后重新编辑。' };
+      let data = await feishuRequest(env, method, path, { fields: attempt.fields });
+      // Build back up: bisecting may have dropped groups that were
+      // actually fine (the real culprit was a later field). Re-add
+      // each dropped group on top of the successful write; keep the
+      // ones Feishu accepts, leave the rest skipped.
+      let finalFields = attempt.fields;
+      if (i > 0) {
+        for (const group of [...DROP_GROUPS, ['资源编号'], ['资源简介']]) {
+          const add = group.filter((k) => k in out && !(k in finalFields));
+          if (!add.length) continue;
+          const trial = { ...finalFields };
+          for (const k of add) trial[k] = out[k];
+          try {
+            data = await feishuRequest(env, method, path, { fields: trial });
+            finalFields = trial;
+          } catch (e) {
+            if (!lastError) lastError = e;
+          }
+        }
+      }
+      // Fields present in the request but absent from the final
+      // successful write were skipped to make the save land.
+      for (const key of Object.keys(out)) {
+        if (!(key in finalFields) &&
+            !skipped.some((s) => s === (FIELD_LABELS[key] || key)))
+          skipped.push(FIELD_LABELS[key] || key);
+      }
+      const feishuError = lastError ? {
+        code: lastError.feishuErrCode || 0,
+        msg: lastError.feishuCode || lastError.message || '',
+      } : null;
+      let warning = '';
+      if (skipped.length) {
+        warning = `已保存，但以下内容未写入飞书：${skipped.join('、')}。` +
+          (notes.length ? notes.join('；') + '。' : '') +
+          (feishuError
+            ? `飞书报错（错误码 ${feishuError.code || '未知'}：${feishuError.msg}），` +
+              '已自动去掉被拒字段后保存其余内容，飞书里这几项保留原值。'
+            : '其余内容已保存。');
+      } else if (metaError) {
+        warning = '';
+      }
+      return { data, warning, skipped, feishu_error: feishuError,
+               attempts: i + 1 };
+    } catch (e) {
+      lastError = e;
+      if (isFatalFeishuError(e)) break;
+      // else: fall through to the next, smaller attempt
     }
   }
+  const err = lastError || new Error('飞书保存失败');
+  err.message = `${err.message}（已尝试 ${attempts.length} 种字段组合仍被飞书拒绝，` +
+    '请把这条提示截图发出来排查）';
+  throw err;
 }
 
 export async function apiHandler(req, env, url, ctx = null) {
@@ -367,13 +536,15 @@ export async function apiHandler(req, env, url, ctx = null) {
 
     if (path === 'resources' && method === 'POST') {
       const fields = sanitizeFields(await readJson(req), { requireCore: true });
-      const { data: d, warning } = await writeRecord(
+      const w = await writeRecord(
         env, 'POST', `${await basePath(env)}/records`, fields);
-      const record = d.record || null;
-      const sync_warning = [warning, record?.record_id
+      const record = w.data.record || null;
+      const sync_warning = [w.warning, record?.record_id
         ? await syncOneByRecordId(env, record.record_id) : '']
         .filter(Boolean).join('；');
-      return json({ record, ...(sync_warning ? { sync_warning } : {}) }, 201);
+      return json({ record, skipped_fields: w.skipped,
+        feishu_error: w.feishu_error,
+        ...(sync_warning ? { sync_warning } : {}) }, 201);
     }
 
     const coverAction = path.match(/^resources\/([^/]+)\/cover$/);
@@ -390,17 +561,19 @@ export async function apiHandler(req, env, url, ctx = null) {
         if (!await looksLikeImage(file))
           return json({ error: '仅支持 JPG、PNG、WebP、GIF 图片' }, 415);
         const fileToken = await uploadCover(env, file);
-        await feishuRequest(env, 'PUT',
+        const w = await writeRecord(env, 'PUT',
           `${await basePath(env)}/records/${encodeURIComponent(recordId)}`,
-          { fields: { '资源封面': [{ file_token: fileToken }] } });
-        const sync_warning = await syncOneByRecordId(env, recordId);
+          { '资源封面': [{ file_token: fileToken }] });
+        const sync_warning = [w.warning, await syncOneByRecordId(env, recordId)]
+          .filter(Boolean).join('；');
         return json({ ok: true, file_token: fileToken,
+          skipped_fields: w.skipped, feishu_error: w.feishu_error,
           ...(sync_warning ? { sync_warning } : {}) });
       }
       if (method === 'DELETE') {
-        await feishuRequest(env, 'PUT',
+        await writeRecord(env, 'PUT',
           `${await basePath(env)}/records/${encodeURIComponent(recordId)}`,
-          { fields: { '资源封面': [] } });
+          { '资源封面': [] });
         const sync_warning = await syncOneByRecordId(env, recordId);
         return json({ ok: true, cleared: true,
           ...(sync_warning ? { sync_warning } : {}) });
@@ -425,11 +598,12 @@ export async function apiHandler(req, env, url, ctx = null) {
       const recordId = decodeURIComponent(match[1]);
       if (method === 'PUT') {
         const fields = sanitizeFields(await readJson(req));
-        const { data: d, warning } = await writeRecord(env, 'PUT',
+        const w = await writeRecord(env, 'PUT',
           `${await basePath(env)}/records/${encodeURIComponent(recordId)}`, fields);
-        const sync_warning = [warning, await syncOneByRecordId(env, recordId)]
+        const sync_warning = [w.warning, await syncOneByRecordId(env, recordId)]
           .filter(Boolean).join('；');
-        return json({ record: d.record || null,
+        return json({ record: w.data.record || null,
+          skipped_fields: w.skipped, feishu_error: w.feishu_error,
           ...(sync_warning ? { sync_warning } : {}) });
       }
       if (method === 'DELETE') {
@@ -448,6 +622,10 @@ export async function apiHandler(req, env, url, ctx = null) {
     }
     return json({ error: '接口不存在' }, 404);
   } catch (e) {
-    return json({ error: e.message || '服务器内部错误' }, 502);
+    // Include the Feishu numeric code + raw msg so the UI (and a
+    // screenshot of it) can pinpoint the failure.
+    return json({ error: e.message || '服务器内部错误',
+      code: e.feishuErrCode || 0,
+      feishu_msg: e.feishuCode || '' }, 502);
   }
 }

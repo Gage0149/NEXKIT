@@ -20,6 +20,7 @@ const state = {
   categoryOptions: [],  // 来自飞书单选字段选项（/api/meta），失败时从数据推导
   tagOptions: [],       // 标签选择面板选项（优先飞书真实选项）
   feishuTagOptions: null, // /api/meta 返回的飞书标签选项；null=未取到
+  feishuCategoryOptions: null, // /api/meta 返回的飞书分类选项；null=未取到
   selectedTags: [],     // 编辑表单当前选中的标签
   mainTab: "resources", // resources | pan | settings | usage（单页后台）
   panTab: "home",       // home | create | resources | bulk | analytics | edit
@@ -57,8 +58,10 @@ async function api(path, options = {}) {
   }
   if (!data)
     throw new Error(`服务器错误（HTTP ${res.status}），请查看 Worker 日志`);
-  if (!res.ok)
-    throw new Error(data.error || `请求失败（HTTP ${res.status}）`);
+  if (!res.ok) {
+    const code = data.code ? `（飞书错误码 ${data.code}${data.feishu_msg ? "：" + data.feishu_msg : ""}）` : "";
+    throw new Error((data.error || `请求失败（HTTP ${res.status}）`) + code);
+  }
   return data;
 }
 function showApp() { $("#appView").classList.remove("hidden"); }
@@ -179,7 +182,10 @@ const isIncomplete = (r) => !r.cover || !r.category;
 async function loadMeta() {
   try {
     const meta = await api("meta");
-    if (Array.isArray(meta.categories) && meta.categories.length) state.categoryOptions = meta.categories;
+    if (Array.isArray(meta.categories)) {
+      state.feishuCategoryOptions = meta.categories;
+      if (meta.categories.length) state.categoryOptions = meta.categories;
+    }
     if (Array.isArray(meta.tags)) {
       state.feishuTagOptions = meta.tags;
       if (meta.tags.length) state.tagOptions = meta.tags;
@@ -232,12 +238,42 @@ function deriveOptions() {
   renderTagOptions();
   fillCategorySelect($("#fieldCategory").value);
 }
+/* v2.3 分类改横排 chips（与标签同款样式）：单选，点已选中的取消
+   回到未分类。值仍存 #fieldCategory 隐藏域，保存组装不变。 */
 function fillCategorySelect(current = "") {
+  $("#fieldCategory").value = current || "";
+  renderCategoryChips();
+}
+function renderCategoryChips() {
+  const box = $("#categoryChips");
+  if (!box) return;
+  const current = $("#fieldCategory").value;
   const opts = [...state.categoryOptions];
   if (current && !opts.includes(current)) opts.push(current);
-  $("#fieldCategory").innerHTML =
-    `<option value="">未分类</option>` + opts.map((c) => `<option ${c === current ? "selected" : ""}>${esc(c)}</option>`).join("");
+  const chip = (value, label, unknown = false) =>
+    `<button type="button" class="tag-chip${current === value ? " selected" : ""}${unknown ? " unknown" : ""}"` +
+    ` data-category-chip="${esc(value)}" role="radio" aria-checked="${current === value}"` +
+    (unknown ? ` title="飞书「资源分类」字段里没有这个选项，保存时会被跳过"` : "") +
+    `>${current === value ? "✓ " : ""}${esc(label)}</button>`;
+  box.innerHTML = chip("", "未分类") + opts.map((c) =>
+    chip(c, c, Boolean(state.feishuCategoryOptions &&
+      !state.feishuCategoryOptions.includes(c)))).join("");
 }
+function setupCategoryChips() {
+  const box = $("#categoryChips");
+  if (!box) return;
+  box.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-category-chip]");
+    if (!chip) return;
+    const value = chip.dataset.categoryChip;
+    // 点已选中的分类 = 取消，回到未分类
+    $("#fieldCategory").value =
+      value && $("#fieldCategory").value === value ? "" : value;
+    state.formDirty = true;
+    renderCategoryChips();
+  });
+}
+setupCategoryChips();
 
 /* ---------- 分类导航（只显示真实存在的分类 + 数量） ---------- */
 function renderCategories() {
@@ -738,12 +774,15 @@ async function saveResource(e) {
   try {
     let recordId = r?.id;
     let syncWarning = "";
+    let skippedFields = [];
     if (r) {
       const updated = await api("resources/" + encodeURIComponent(r.id), { method: "PUT", body: JSON.stringify({ fields }) });
       syncWarning = updated.sync_warning || "";
+      skippedFields = updated.skipped_fields || [];
     } else {
       const created = await api("resources", { method: "POST", body: JSON.stringify({ fields }) });
       syncWarning = created.sync_warning || "";
+      skippedFields = created.skipped_fields || [];
       recordId = created.record?.record_id;
       if (!recordId) throw new Error("资源已提交，但飞书未返回记录 ID；请刷新确认后再操作封面。");
       // 关键：记录已创建后把 editing 指向它，封面失败重试时走更新，不会重复创建
@@ -757,6 +796,18 @@ async function saveResource(e) {
       if (!up.ok) throw new Error("资源字段已保存，但封面上传失败：" + (ud.error || "未知错误") + "。修正后再次保存即可，不会重复创建。");
     } else if ($("#fieldClearCover").checked && r) {
       await api("resources/" + encodeURIComponent(recordId) + "/cover", { method: "DELETE" });
+    }
+    if (skippedFields.length) {
+      // 部分字段被飞书拒绝：核心内容已保存，弹窗保持打开并把
+      // 具体跳过项 + 飞书错误码写在表单里，方便截图排查；
+      // 不要误以为整单没保存。确认后点 × 关闭即可。
+      state.formDirty = false;
+      $("#formError").textContent =
+        (syncWarning || `已保存，但以下内容未写入飞书：${skippedFields.join("、")}`) +
+        "。其余修改已生效，点右上角 × 关闭即可；若仍不对，请把这条提示截图发出来。";
+      toast(syncWarning || "已保存，但有字段未写入飞书", 12000);
+      await loadResources();
+      return;
     }
     $("#resourceDialog").close();
     const linkReplaced = r && (quark !== (r.quark || "") || baidu !== (r.baidu || ""));
@@ -1732,18 +1783,38 @@ function setupTagPicker() {
 setupTagPicker();
 
 /* ---------- 弹窗滚动锁定：背景固定，只滚弹窗 ---------- */
+let lockedScrollY = 0;
 function lockBodyScroll() {
   const body = document.body;
   if (body.classList.contains("modal-open")) return;
+  lockedScrollY = window.scrollY || document.documentElement.scrollTop || 0;
   const scrollbar = window.innerWidth - document.documentElement.clientWidth;
   if (scrollbar > 0) body.style.paddingRight = scrollbar + "px";
+  // position:fixed 是最硬的锁：overflow:hidden 在部分浏览器里
+  // 鼠标停在遮罩上滚轮仍会带动背景页（v2.2 实测）。
+  body.style.top = -lockedScrollY + "px";
+  document.documentElement.classList.add("modal-open");
   body.classList.add("modal-open");
 }
 function unlockBodyScroll() {
   if (document.querySelector("dialog.modal[open]")) return; // 还有弹窗开着
-  document.body.classList.remove("modal-open");
-  document.body.style.paddingRight = "";
+  const body = document.body;
+  if (!body.classList.contains("modal-open")) return;
+  body.classList.remove("modal-open");
+  document.documentElement.classList.remove("modal-open");
+  body.style.paddingRight = "";
+  body.style.top = "";
+  window.scrollTo(0, lockedScrollY);
 }
+/* 滚轮/触摸落在弹窗外（遮罩空白处）时直接拦截，不让它传到背景页；
+   落在弹窗内容里正常滚动，overscroll-behavior 防止链式滚动。 */
+function modalScrollGuard(e) {
+  const dlg = document.querySelector("dialog.modal[open]");
+  if (!dlg) return;
+  if (e.target === dlg || !dlg.contains(e.target)) e.preventDefault();
+}
+document.addEventListener("wheel", modalScrollGuard, { passive: false, capture: true });
+document.addEventListener("touchmove", modalScrollGuard, { passive: false, capture: true });
 function openModal(dlg) {
   lockBodyScroll();
   if (!dlg.open) dlg.showModal();

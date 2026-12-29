@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#101827">
   <title>NEXKIT · 资源管理</title>
-  <link rel="icon" href="/assets/favicon.png?v=2.2.0" type="image/png">
-  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2.2.0">
-  <link rel="stylesheet" href="/assets/style.css?v=2.2.0">
+  <link rel="icon" href="/assets/favicon.png?v=2.3.0" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2.3.0">
+  <link rel="stylesheet" href="/assets/style.css?v=2.3.0">
 </head>
 <body>
   <div id="appView" class="app hidden">
     <header class="menubar">
-      <div class="brand"><img class="brand-logo" src="/assets/logo.png?v=2.2.0" alt="NEXKIT logo" width="36" height="36"><span>NEXKIT</span></div>
+      <div class="brand"><img class="brand-logo" src="/assets/logo.png?v=2.3.0" alt="NEXKIT logo" width="36" height="36"><span>NEXKIT</span></div>
       <nav class="menu-nav" aria-label="主菜单">
         <button class="nav-item active" data-main-tab="resources"><span>▦</span> 资源管理</button>
         <button class="nav-item" data-main-tab="pan"><span>🔗</span> 分享与统计</button>
@@ -124,9 +124,13 @@
       <div class="modal-head"><div><p class="eyebrow">RESOURCE RECORD</p><h2 id="dialogTitle">新增资源</h2></div></div>
       <input type="hidden" id="recordId">
       <div class="form-grid">
-        <label><span class="field-label">资源编号 <em class="req" aria-hidden="true">*</em></span><input id="fieldResourceId" required maxlength="40" placeholder="例如 VES-00015"></label>
-        <label>资源分类（单选）<select id="fieldCategory"><option value="">未分类</option></select></label>
+        <label class="wide"><span class="field-label">资源编号 <em class="req" aria-hidden="true">*</em></span><input id="fieldResourceId" required maxlength="40" placeholder="例如 VES-00015"></label>
         <label class="wide"><span class="field-label">资源名称 <em class="req" aria-hidden="true">*</em></span><input id="fieldName" required maxlength="200" placeholder="输入资源名称"></label>
+        <div class="wide category-field">
+          <span class="field-label">资源分类（单选）</span>
+          <input type="hidden" id="fieldCategory" value="">
+          <div class="category-chips" id="categoryChips" role="radiogroup" aria-label="资源分类"></div>
+        </div>
         <div class="wide tag-field">
           <span class="field-label">标签（多选）</span>
           <div class="tag-picker" id="tagPicker">
@@ -168,6 +172,6 @@
     <div class="modal-actions"><button type="button" class="btn ghost" id="closeShare2">关闭</button></div>
   </dialog>
   <div id="toast" class="toast" role="status"></div>
-  <script src="/assets/app.js?v=2.2.0" defer></script>
+  <script src="/assets/app.js?v=2.3.0" defer></script>
 </body>
 </html>

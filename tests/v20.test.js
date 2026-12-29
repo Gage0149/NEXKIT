@@ -87,7 +87,7 @@ test('share page: no page cache (v2.1), server-side view counting', async () => 
     assert.match(body, /rel="preconnect" href="https:\/\/pan\.quark\.cn"/);
     assert.match(body, /rel="preconnect" href="https:\/\/pan\.baidu\.com"/);
     assert.match(body, /\/cover\/VES-00001\?w=800/, 'width-limited cover');
-    assert.match(body, /\/assets\/logo\.png\?v=2\.2\.0/, 'versioned logo');
+    assert.match(body, /\/assets\/logo\.png\?v=2.3.0/, 'versioned logo');
     assert.match(first.headers.get('Link') || '', /rel=preload; as=image/);
     await flush();
     assert.equal(views(), 1, 'GET counts the view server-side, once');
@@ -128,8 +128,8 @@ test('assets: immutable cache headers + versioned references + small logo', () =
   assert.match(headers, /\/assets\/\*\s*\n\s*Cache-Control: public, max-age=31536000, immutable/);
   const index = read('public/index.html');
   for (const a of ['style.css', 'app.js', 'logo.png', 'favicon.png'])
-    assert.match(index, new RegExp(`/assets/${a.replace('.', '\\.')}\\?v=2\\.2\\.0`), a);
-  assert.match(index, /<script src="\/assets\/app\.js\?v=2\.2\.0" defer>/);
+    assert.match(index, new RegExp(`/assets/${a.replace('.', '\\.')}\\?v=2\\.3\\.0`), a);
+  assert.match(index, /<script src="\/assets\/app\.js\?v=2.3.0" defer>/);
   const logo = statSync(new URL('public/assets/logo.png', root)).size;
   assert.ok(logo < 8192, `logo.png optimized: ${logo} bytes (was 55753)`);
   const app = read('public/assets/app.js');

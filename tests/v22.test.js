@@ -149,8 +149,8 @@ test('edit with unknown tag/category/status: rest saves, warning lists them', as
     const saved = mock.writes[0];
     assert.equal(saved['资源名称'], '新标题');
     assert.deepEqual(saved['标签'], ['AI'], 'unknown tag dropped');
-    assert.equal(saved['资源分类'], null, 'unknown category saved as 未分类');
-    assert.equal(saved['🍠小红书'], null, 'unknown publish status cleared');
+    assert.ok(!('资源分类' in saved), 'unknown category omitted, old value preserved');
+    assert.ok(!('🍠小红书' in saved), 'unknown publish status omitted');
     assert.match(data.sync_warning, /已保存/);
     assert.match(data.sync_warning, /妆造/);
     assert.match(data.sync_warning, /不存在的分类/);
@@ -160,7 +160,7 @@ test('edit with unknown tag/category/status: rest saves, warning lists them', as
   } finally { globalThis.fetch = realFetch; }
 });
 
-test('meta unavailable + numeric 1254063: fallback nulls selects, edit lands', async () => {
+test('meta unavailable + numeric 1254063: fallback drops selects, edit lands', async () => {
   const { env } = makeEnv();
   const realFetch = globalThis.fetch;
   const mock = mockFeishu({
@@ -174,9 +174,9 @@ test('meta unavailable + numeric 1254063: fallback nulls selects, edit lands', a
       '资源编号': 'VES-00001', '资源名称': '兜底标题', '标签': ['妆造'],
     });
     assert.equal(res.status, 200);
-    assert.equal(mock.attempts(), 2, 'first write rejected, fallback accepted');
+    assert.ok(mock.attempts() >= 2, 'first write rejected, fallback accepted');
     assert.equal(mock.writes[0]['资源名称'], '兜底标题');
-    assert.equal(mock.writes[0]['标签'], null);
+    assert.ok(!('标签' in mock.writes[0]), 'v2.3: rejected tags omitted, old value preserved');
     assert.match(data.sync_warning, /已保存/);
   } finally { globalThis.fetch = realFetch; }
 });
@@ -231,7 +231,7 @@ test('tag picker panel + modal scroll lock hooks', () => {
   assert.doesNotMatch(app, /\.showModal\(\)(?!;)/); // only via openModal
   assert.equal((app.match(/\.showModal\(\)/g) || []).length, 1);
   const css = read('public/assets/style.css');
-  assert.match(css, /body\.modal-open\{overflow:hidden\}/);
+  assert.match(css, /body\.modal-open\{overflow:hidden;position:fixed/);
   assert.match(css, /dialog\.modal\{overscroll-behavior:contain\}/);
   assert.match(css, /\.tag-options\{[^}]*flex-wrap:wrap[^}]*max-height:196px[^}]*overflow-y:auto/);
 });
