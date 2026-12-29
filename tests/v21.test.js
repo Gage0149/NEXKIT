@@ -117,6 +117,5 @@ test('modal: title scrolls, only × fixed; backdrop/Esc/dirty intact', () => {
   const app = read('public/assets/app.js');
   assert.match(app, /e\.target !== dlg/, 'backdrop click close kept');
   assert.match(app, /addEventListener\("cancel"/, 'Esc close kept');
-  assert.match(app, /formDirty &&\s*\n?\s*!confirm\("表单有未保存的修改/,
-    'edit dirty confirm kept');
+  assert.match(app, /formDirty &&\s*\n?\s*!await confirmModal/, "edit dirty confirm kept");
 });

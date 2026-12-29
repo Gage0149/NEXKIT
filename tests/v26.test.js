@@ -158,7 +158,7 @@ test('v2.6 admin exclusion + stats reset', async (t) => {
     const app = read('public/assets/app.js');
     assert.match(app, /清零全部统计/);
     assert.match(app, /pan\/stats\/reset/);
-    assert.match(app, /prompt\("再次确认：请输入「清零」/);
+    assert.match(app, /requireText: "清零"/); // v2.7 自定义弹窗替代原生 prompt
     assert.match(app, /管理员登录状态下打开分享页不计入统计/);
     const pub2 = read('src/public.js');
     assert.match(pub2, /const preview=await authorized\(req,e\)/);

@@ -229,7 +229,7 @@ test('tag picker panel + modal scroll lock hooks', () => {
   assert.match(app, /function openModal/);
   assert.match(app, /addEventListener\("close"/);
   assert.doesNotMatch(app, /\.showModal\(\)(?!;)/); // only via openModal
-  assert.equal((app.match(/\.showModal\(\)/g) || []).length, 1);
+  assert.equal((app.match(/\.showModal\(\)/g) || []).length, 2); // openModal + v2.7 confirmModal
   const css = read('public/assets/style.css');
   assert.match(css, /body\.modal-open\{overflow:hidden;position:fixed/);
   assert.match(css, /dialog\.modal\{overscroll-behavior:contain\}/);

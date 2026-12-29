@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#101827">
   <title>NEXKIT · 资源管理</title>
-  <link rel="icon" href="/assets/favicon.png?v=2.6.0" type="image/png">
-  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2.6.0">
-  <link rel="stylesheet" href="/assets/style.css?v=2.6.0">
+  <link rel="icon" href="/assets/favicon.png?v=2.7.0" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2.7.0">
+  <link rel="stylesheet" href="/assets/style.css?v=2.7.0">
 </head>
 <body>
   <div id="appView" class="app hidden">
     <header class="menubar">
-      <div class="brand"><img class="brand-logo" src="/assets/logo.png?v=2.6.0" alt="NEXKIT logo" width="36" height="36"><span>NEXKIT</span></div>
+      <div class="brand"><img class="brand-logo" src="/assets/logo.png?v=2.7.0" alt="NEXKIT logo" width="36" height="36"><span>NEXKIT</span></div>
       <nav class="menu-nav" aria-label="主菜单">
         <button class="nav-item active" data-main-tab="resources"><span>▦</span> 资源管理</button>
         <button class="nav-item" data-main-tab="pan"><span>🔗</span> 分享与统计</button>
@@ -177,7 +177,22 @@
     <p class="form-note">发到不同平台用不同的渠道链接，就能看出哪个平台带来的人多。通用链接已自动复制。</p>
     <div class="modal-actions"><button type="button" class="btn ghost" id="closeShare2">关闭</button></div>
   </dialog>
+  <dialog id="confirmDialog" class="modal confirm-modal" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+    <div class="confirm-card">
+      <div class="confirm-icon" id="confirmIcon" aria-hidden="true">!</div>
+      <h2 id="confirmTitle">请确认</h2>
+      <p class="confirm-message" id="confirmMessage"></p>
+      <div class="confirm-input-wrap hidden" id="confirmInputWrap">
+        <label for="confirmInput" id="confirmInputLabel">请输入确认文字</label>
+        <input id="confirmInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </div>
+      <div class="confirm-actions">
+        <button type="button" class="btn ghost" id="confirmCancel">取消</button>
+        <button type="button" class="btn primary" id="confirmOk">确定</button>
+      </div>
+    </div>
+  </dialog>
   <div id="toast" class="toast" role="status"></div>
-  <script src="/assets/app.js?v=2.6.0" defer></script>
+  <script src="/assets/app.js?v=2.7.0" defer></script>
 </body>
 </html>

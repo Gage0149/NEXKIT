@@ -40,6 +40,77 @@ function toast(msg, ms = 2600) {
   toast._t = setTimeout(() => el.classList.remove("show"), ms);
 }
 
+/* ---------- 自定义确认弹窗（v2.7：替代浏览器原生 confirm/prompt） ----------
+   居中显示、与后台同风格；danger 红色、普通蓝色；
+   requireText 时必须输入指定文字才能点确认（如清零统计）。
+   返回 Promise<boolean>：确认 true，取消/点空白/Esc false。 */
+let confirmPending = null;
+function settleConfirm(value) {
+  const dlg = $("#confirmDialog");
+  const pending = confirmPending;
+  confirmPending = null;
+  if (dlg && dlg.open) dlg.close();
+  if (pending) pending(value);
+}
+function confirmModal({ title = "请确认", message = "", confirmText = "确定",
+  cancelText = "取消", danger = false, requireText = "" } = {}) {
+  const dlg = $("#confirmDialog");
+  if (!dlg) return Promise.resolve(false);
+  if (confirmPending) settleConfirm(false); // 上一个还没处理，先按取消
+  const okBtn = $("#confirmOk"), cancelBtn = $("#confirmCancel");
+  const inputWrap = $("#confirmInputWrap"), input = $("#confirmInput");
+  $("#confirmTitle").textContent = title;
+  $("#confirmMessage").textContent = message;
+  $("#confirmIcon").textContent = danger ? "!" : "?";
+  dlg.classList.toggle("is-danger", !!danger);
+  okBtn.textContent = confirmText;
+  okBtn.className = "btn " + (danger ? "confirm-btn-danger" : "primary");
+  cancelBtn.textContent = cancelText;
+  inputWrap.classList.toggle("hidden", !requireText);
+  input.value = "";
+  if (requireText) {
+    $("#confirmInputLabel").textContent = `请输入「${requireText}」两个字确认`;
+    input.placeholder = requireText;
+    okBtn.disabled = true;
+  } else {
+    okBtn.disabled = false;
+  }
+  return new Promise((resolve) => {
+    confirmPending = resolve;
+    lockBodyScroll();
+    if (!dlg.open) dlg.showModal();
+    // 危险操作默认聚焦取消/输入框，防误按回车
+    (requireText ? input : danger ? cancelBtn : okBtn).focus();
+  });
+}
+function setupConfirmDialog() {
+  const dlg = $("#confirmDialog");
+  if (!dlg) return;
+  const okBtn = $("#confirmOk"), input = $("#confirmInput");
+  okBtn.onclick = () => { if (!okBtn.disabled) settleConfirm(true); };
+  $("#confirmCancel").onclick = () => settleConfirm(false);
+  input.addEventListener("input", () => {
+    // requireText 模式：输入一致才启用确认按钮
+    const label = $("#confirmInputLabel").textContent;
+    const m = label.match(/「(.+?)」/);
+    okBtn.disabled = !(m && input.value.trim() === m[1]);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !okBtn.disabled) { e.preventDefault(); settleConfirm(true); }
+  });
+  dlg.addEventListener("click", (e) => {
+    if (e.target === dlg) settleConfirm(false); // 点空白取消
+  });
+  dlg.addEventListener("cancel", (e) => {
+    e.preventDefault(); // Esc 取消，不走原生关闭
+    settleConfirm(false);
+  });
+  dlg.addEventListener("close", () => {
+    if (confirmPending) { const p = confirmPending; confirmPending = null; p(false); }
+    unlockBodyScroll();
+  });
+}
+
 async function api(path, options = {}) {
   let res;
   try {
@@ -936,7 +1007,8 @@ async function saveResource(e) {
   }
 }
 async function archiveResource(r) {
-  if (!confirm(`确定归档「${r.name}」？\n之后可在「已归档」里恢复，不会删除原始网盘文件。`)) return;
+  if (!await confirmModal({ title: "归档资源", confirmText: "归档",
+    message: `确定归档「${r.name}」？之后可在「已归档」里恢复，不会删除原始网盘文件。` })) return;
   try {
     const d = await api("resources/" + encodeURIComponent(r.id), { method: "DELETE" });
     toast(d.sync_warning || "已归档，分享页已停用，可在「已归档」中恢复");
@@ -1054,7 +1126,12 @@ $("#closeShare").onclick = $("#closeShare2").onclick = () => $("#shareDialog").c
 $("#refreshBtn").onclick = loadResources;
 $("#addBtn").onclick = () => openEditor();
 $("#resourceForm").addEventListener("submit", saveResource);
-$("#closeDialog").onclick = $("#cancelDialog").onclick = () => $("#resourceDialog").close();
+$("#closeDialog").onclick = $("#cancelDialog").onclick = async () => {
+  if (state.formDirty && !await confirmModal({ title: "放弃修改",
+    confirmText: "放弃并关闭", danger: true,
+    message: "表单有未保存的修改，确定放弃并关闭吗？" })) return;
+  $("#resourceDialog").close();
+};
 $("#closeDetail").onclick = () => { stopDetailStats(); $("#detailDialog").close(); };
 $("#detailDialog").addEventListener("close", stopDetailStats);
 $("#detailEdit").onclick = () => { $("#detailDialog").close(); openEditor(state.detail); };
@@ -1344,7 +1421,11 @@ async function panResources(body) {
       list.querySelectorAll("[data-pan-toggle]").forEach((b) => {
         b.onclick = async () => {
           const on = b.dataset.enabled === "1";
-          if (!confirm(on ? "停用后访客暂时无法打开该资源，确定停用吗？" : "确定重新启用该资源吗？")) return;
+          if (!await confirmModal(on
+            ? { title: "停用资源", confirmText: "停用", danger: true,
+                message: "停用后访客暂时无法打开该资源，确定停用吗？" }
+            : { title: "启用资源", confirmText: "启用",
+                message: "确定重新启用该资源吗？" })) return;
           try {
             const r = await api(`pan/resource/${encodeURIComponent(b.dataset.panToggle)}/action`,
               { method: "POST", body: JSON.stringify({ action: "toggle" }) });
@@ -1417,7 +1498,8 @@ async function panEdit(body, id) {
     </div>`;
   $("#panBackList").onclick = () => switchMainTab("pan", "resources");
   $("#panSaveBtn").onclick = async () => {
-    if (!confirm("确定保存吗？如果替换网盘链接，之前的分享页面将展示新链接。")) return;
+    if (!await confirmModal({ title: "保存修改", confirmText: "保存",
+      message: "确定保存吗？如果替换网盘链接，之前的分享页面将展示新链接。" })) return;
     try {
       const d = await api(`pan/resource/${encodeURIComponent(id)}/action`, {
         method: "POST", body: JSON.stringify({
@@ -1435,7 +1517,8 @@ async function panEdit(body, id) {
   body.querySelectorAll("[data-pan-channel]").forEach((b) => {
     b.onclick = async () => {
       const rotate = b.dataset.rotate === "1";
-      if (rotate && !confirm("重新生成后旧链接仍能访问，但将不再作为当前推荐链接。确定继续吗？")) return;
+      if (rotate && !await confirmModal({ title: "重新生成渠道链接", confirmText: "重新生成",
+        message: "重新生成后旧链接仍能访问，但将不再作为当前推荐链接。确定继续吗？" })) return;
       try {
         const d = await api(`pan/resource/${encodeURIComponent(id)}/action`, {
           method: "POST", body: JSON.stringify({
@@ -1446,7 +1529,8 @@ async function panEdit(body, id) {
     };
   });
   $("#panDeleteBtn").onclick = async () => {
-    if (!confirm("确定删除这条资源吗？删除后全部短链接无法访问，且无法直接恢复。")) return;
+    if (!await confirmModal({ title: "删除资源", confirmText: "删除", danger: true,
+      message: "确定删除这条资源吗？删除后全部短链接无法访问，且无法直接恢复。" })) return;
     try {
       const d = await api(`pan/resource/${encodeURIComponent(id)}/action`,
         { method: "POST", body: JSON.stringify({ action: "delete" }) });
@@ -1643,10 +1727,9 @@ async function panAnalytics(body, days = 7) {
     </div>`;
   const resetBtn = body.querySelector("#statsResetBtn");
   if (resetBtn) resetBtn.onclick = async () => {
-    if (!confirm("确定清零全部统计吗？\n将删除全部历史访问 / 打开 / 复制记录，从现在开始重新计数。\n资源和短链接不受影响，但统计记录删除后不可恢复。")) return;
-    const typed = prompt("再次确认：请输入「清零」两个字，然后点确定。");
-    if (typed === null) return;
-    if (typed.trim() !== "清零") { toast("输入不正确，已取消清零"); return; }
+    if (!await confirmModal({ title: "清零全部统计", confirmText: "清零统计",
+      danger: true, requireText: "清零",
+      message: "将删除全部历史访问 / 打开 / 复制记录，统计从现在开始重新计数。资源和短链接不受影响，但统计记录删除后不可恢复。" })) return;
     resetBtn.disabled = true;
     try {
       const r = await api("pan/stats/reset", { method: "POST", body: "{}" });
@@ -1950,7 +2033,8 @@ function unlockBodyScroll() {
 /* 滚轮/触摸落在弹窗外（遮罩空白处）时直接拦截，不让它传到背景页；
    落在弹窗内容里正常滚动，overscroll-behavior 防止链式滚动。 */
 function modalScrollGuard(e) {
-  const dlg = document.querySelector("dialog.modal[open]");
+  const open = document.querySelectorAll("dialog.modal[open]");
+  const dlg = open[open.length - 1]; // 最上层弹窗（确认弹窗可叠在编辑弹窗上）
   if (!dlg) return;
   if (e.target === dlg || !dlg.contains(e.target)) e.preventDefault();
 }
@@ -1966,20 +2050,23 @@ function setupDialogs() {
   for (const id of ["detailDialog", "shareDialog", "resourceDialog"]) {
     const dlg = document.getElementById(id);
     if (!dlg) continue;
-    dlg.addEventListener("click", (e) => {
+    dlg.addEventListener("click", async (e) => {
       if (e.target !== dlg) return; // 只响应点在遮罩空白处
       if (id === "resourceDialog" && state.formDirty &&
-          !confirm("表单有未保存的修改，确定放弃并关闭吗？")) return;
+          !await confirmModal({ title: "放弃修改", confirmText: "放弃并关闭", danger: true,
+            message: "表单有未保存的修改，确定放弃并关闭吗？" })) return;
       dlg.close();
     });
     dlg.addEventListener("close", () => {
       if (id === "resourceDialog") closeTagPanel();
       unlockBodyScroll();
     });
-    dlg.addEventListener("cancel", (e) => {
-      // Esc：编辑表单有未保存修改时先确认
-      if (id === "resourceDialog" && state.formDirty &&
-          !confirm("表单有未保存的修改，确定放弃并关闭吗？")) e.preventDefault();
+    dlg.addEventListener("cancel", async (e) => {
+      // Esc：编辑表单有未保存修改时先确认（自定义弹窗是异步的，先拦下原生关闭）
+      if (id !== "resourceDialog" || !state.formDirty) return;
+      e.preventDefault();
+      if (await confirmModal({ title: "放弃修改", confirmText: "放弃并关闭", danger: true,
+        message: "表单有未保存的修改，确定放弃并关闭吗？" })) dlg.close();
     });
   }
   const form = $("#resourceForm");
@@ -1987,6 +2074,7 @@ function setupDialogs() {
   form.addEventListener("change", () => { state.formDirty = true; });
 }
 setupDialogs();
+setupConfirmDialog();
 
 (async () => {
   try {

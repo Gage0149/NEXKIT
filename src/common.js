@@ -13,7 +13,7 @@ export const providers = {
 /** Static-asset version: bumped each release so /assets/* can be cached
  *  immutably for a year (see public/_headers); HTML references carry
  *  ?v=ASSET_V, so a new deploy busts the cache exactly once. */
-export const ASSET_V = '2.6.0';
+export const ASSET_V = '2.7.0';
 export const asset = (name) => `/assets/${name}?v=${ASSET_V}`;
 
 export const esc = (s) =>

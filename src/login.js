@@ -286,7 +286,7 @@ body {
 <div class="login">
   <main>
     <div class="brand">
-      <img class="mark" src="/assets/logo.png?v=2.6.0" alt="NEXKIT logo" width="76" height="76">
+      <img class="mark" src="/assets/logo.png?v=2.7.0" alt="NEXKIT logo" width="76" height="76">
 
       <h1>NEXKIT Pan</h1>
       <p>资源分享与管理平台</p>
@@ -412,8 +412,8 @@ window.addEventListener('pageshow', () => {
       <meta name="viewport"
         content="width=device-width,initial-scale=1">
       <meta name="robots" content="noindex,nofollow">
-      <link rel="icon" href="/assets/favicon.png?v=2.6.0" type="image/png">
-      <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2.6.0">
+      <link rel="icon" href="/assets/favicon.png?v=2.7.0" type="image/png">
+      <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2.7.0">
       <title>管理员登录 · NEXKIT Pan</title>
     </head>
     <body>${body}</body>

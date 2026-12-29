@@ -378,3 +378,23 @@ button.tag-chip:hover{border-color:#7d9bf0;background:#e3e9ff}
 html.modal-open{overflow:hidden}
 body.modal-open{overflow:hidden;position:fixed;left:0;right:0;width:100%}
 dialog.modal{overscroll-behavior:contain}
+
+/* ===== v2.7 自定义确认弹窗（居中，替代原生 confirm/prompt） ===== */
+dialog.confirm-modal{width:min(420px,calc(100vw - 32px));border-radius:20px;padding:0;overflow:visible}
+dialog.confirm-modal::backdrop{background:rgba(17,27,45,.55);backdrop-filter:blur(4px)}
+.confirm-card{padding:30px 28px 24px;text-align:center;animation:confirm-in .18s ease-out}
+@keyframes confirm-in{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
+.confirm-icon{width:52px;height:52px;margin:0 auto 16px;border-radius:50%;display:grid;place-items:center;font-size:26px;font-weight:800;background:#eef3ff;color:var(--blue)}
+.confirm-modal.is-danger .confirm-icon{background:#fdeef0;color:#d64a5c}
+.confirm-card h2{margin:0 0 10px;font-size:19px;color:var(--ink)}
+.confirm-message{margin:0;color:#5b6a84;font-size:13.5px;line-height:1.75}
+.confirm-input-wrap{margin-top:18px;text-align:left}
+.confirm-input-wrap label{display:block;font-size:12px;font-weight:650;color:#59647a;margin-bottom:8px}
+.confirm-input-wrap input{width:100%;box-sizing:border-box;border:1.5px solid var(--line);border-radius:10px;padding:12px 14px;font:inherit;font-size:15px;text-align:center;letter-spacing:2px;outline:none}
+.confirm-input-wrap input:focus{border-color:#e58a97;box-shadow:0 0 0 3px #fdeef0}
+.confirm-actions{display:flex;gap:10px;margin-top:24px}
+.confirm-actions .btn{flex:1;padding:12px 15px;border-radius:11px;font-size:14px;cursor:pointer}
+.confirm-btn-danger{background:#d64a5c;color:#fff}
+.confirm-btn-danger:hover:not(:disabled){background:#c24355}
+.confirm-actions .btn:disabled{opacity:.45;cursor:not-allowed}
+@media(max-width:480px){.confirm-card{padding:26px 20px 20px}.confirm-actions{flex-direction:column-reverse}}
