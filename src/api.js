@@ -30,7 +30,7 @@ const MERGE_COLUMNS = [
 async function diagnostics(env) {
   const out = {
     ok: true,
-    version: '1.5.0',
+    version: '1.7.0',
     env: {
       FEISHU_APP_ID: Boolean(env.FEISHU_APP_ID),
       FEISHU_APP_SECRET: Boolean(env.FEISHU_APP_SECRET),
@@ -239,7 +239,59 @@ export async function apiHandler(req, env, url, ctx = null) {
           return wantArchived ? archived : !archived;
         });
       } else if (wantArchived) items = [];
-      return json({ items });
+      // v1.7: attach each resource's generic short link + open counts so
+      // cards can show 短链接 / 访问 N · 打开 N without extra requests.
+      // One joined query: resources + generic alias + one grouped
+      // events_v3 aggregate (no N+1). Best-effort: if D1 share tables
+      // are missing the Feishu list still loads, cards just show
+      // 「未生成短链」.
+      const share = {};
+      const shareByCode = {};
+      try {
+        const rows = await query(env, `
+          SELECT r.feishu_record_id, r.code, a.alias,
+            COALESCE(s.views,0) views, COALESCE(s.opens,0) opens,
+            COALESCE(s.quark_opens,0) quark_opens,
+            COALESCE(s.baidu_opens,0) baidu_opens,
+            COALESCE(s.copies,0) copies,
+            COALESCE(s.today_views,0) today_views,
+            COALESCE(s.today_opens,0) today_opens,
+            s.last_open_at
+          FROM resources r
+          LEFT JOIN resource_aliases a
+            ON a.resource_id=r.id AND a.channel=''
+          LEFT JOIN (
+            SELECT resource_id,
+              SUM(kind='view') views,
+              SUM(kind='open') opens,
+              SUM(kind='open' AND platform='quark') quark_opens,
+              SUM(kind='open' AND platform='baidu') baidu_opens,
+              SUM(kind='copy') copies,
+              SUM(kind='view' AND date(created,'+8 hours')=date('now','+8 hours')) today_views,
+              SUM(kind='open' AND date(created,'+8 hours')=date('now','+8 hours')) today_opens,
+              MAX(CASE WHEN kind='open'
+                THEN datetime(created,'+8 hours') END) last_open_at
+            FROM events_v3 GROUP BY resource_id
+          ) s ON s.resource_id=r.id
+          WHERE r.deleted_at IS NULL`);
+        for (const row of rows) {
+          const info = {
+            alias: row.alias || '',
+            shortUrl: row.alias ? `${url.origin}/r/${row.alias}` : '',
+            views: row.views || 0,
+            opens: row.opens || 0,
+            quarkOpens: row.quark_opens || 0,
+            baiduOpens: row.baidu_opens || 0,
+            copies: row.copies || 0,
+            todayViews: row.today_views || 0,
+            todayOpens: row.today_opens || 0,
+            lastOpenAt: row.last_open_at || '',
+          };
+          if (row.feishu_record_id) share[row.feishu_record_id] = info;
+          if (row.code) shareByCode[row.code] = info;
+        }
+      } catch { /* share info is decorative; never block the list */ }
+      return json({ items, share, shareByCode });
     }
 
     if (path === 'resources' && method === 'POST') {

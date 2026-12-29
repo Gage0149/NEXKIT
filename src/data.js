@@ -41,7 +41,7 @@ export async function settings(e){
  try{const rows=await query(e,'SELECT key,value FROM site_settings');return Object.fromEntries(rows.map(x=>[x.key,x.value]));}
  catch{return {};} // pre-migration / missing table: fall back to env vars in callers
 }
-export const CHANNELS=['小红书','闲鱼','X','微信'];
+export const CHANNELS=['小红书','闲鱼','抖音','X','微信'];
 export async function genericAlias(e,id){
  const row=await first(e,"SELECT alias FROM resource_aliases WHERE resource_id=? AND channel=''",id);
  return row?.alias||'';
@@ -124,10 +124,20 @@ export async function updateResource(e,id,form){
  await e.DB.batch(statements);
 }
 export async function softDelete(e,id){await run(e,'UPDATE resources SET deleted_at=CURRENT_TIMESTAMP,enabled=0 WHERE id=? AND deleted_at IS NULL',id)}
+/** In-app browser detection from UA: lets generic links opened inside the
+ *  Douyin/WeChat app be attributed even without a channel link. */
+export function detectApp(ua=''){
+ if(/aweme|douyin|bytedance|musical_ly|ttwebview/i.test(ua))return '抖音App';
+ if(/MicroMessenger/i.test(ua))return '微信内';
+ return '';
+}
 export async function record(req,e,id,platform,kind,channel){
  if(!e.VISITOR_SECRET)return;
  const ua=req.headers.get('User-Agent')||'',day=new Date(Date.now()+28800000).toISOString().slice(0,10);
  const visitor=await hash(e.VISITOR_SECRET+'|'+day+'|'+(req.headers.get('CF-Connecting-IP')||'')+'|'+ua);
- let source='直接/未知';try{source=new URL(req.headers.get('Referer')).hostname}catch{}
- await run(e,`INSERT INTO events_v3(resource_id,platform,kind,channel,visitor,source,device,country) VALUES(?,?,?,?,?,?,?,?)`,id,platform||'',kind,channel||'',visitor,source,/Mobile|Android|iPhone/i.test(ua)?'移动端':'桌面端',req.cf?.country||'未知');
+ const app=detectApp(ua);
+ let source=app||'直接/未知';
+ if(!app){try{source=new URL(req.headers.get('Referer')).hostname}catch{}}
+ const device=app==='抖音App'?'抖音App内':app||(/Mobile|Android|iPhone/i.test(ua)?'移动端':'桌面端');
+ await run(e,`INSERT INTO events_v3(resource_id,platform,kind,channel,visitor,source,device,country) VALUES(?,?,?,?,?,?,?,?)`,id,platform||'',kind,channel||'',visitor,source,device,req.cf?.country||'未知');
 }

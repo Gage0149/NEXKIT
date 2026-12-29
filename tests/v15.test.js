@@ -118,12 +118,12 @@ test('pan API: overview/list/analytics/settings/create/action + redirects', asyn
 
   const detail = await get('/api/pan/resource/r1');
   assert.equal(detail.quark.pwd, 'qq11');
-  assert.equal(detail.channels.length, 5);
+  assert.equal(detail.channels.length, 6);
 
   const analytics = await get('/api/pan/analytics?days=7');
   assert.equal(analytics.trend.length, 7);
   assert.equal(analytics.top[0].name, '双盘资源');
-  assert.equal(analytics.channels[0].name, '小红书');
+  assert.equal(analytics.channels.find((c) => c.name === '小红书').pv, 1);
 
   const settings0 = await get('/api/pan/settings');
   assert.equal(settings0.brand, 'NEXKIT');
@@ -145,7 +145,7 @@ test('pan API: overview/list/analytics/settings/create/action + redirects', asyn
   });
   assert.equal(created.status, 200);
   assert.equal(created.data.url, 'https://nex.example.com/r/my-share');
-  assert.equal(created.data.channels.length, 5);
+  assert.equal(created.data.channels.length, 6);
 
   const bulk = await post('/api/pan/bulk', {
     raw: '批量一 | https://pan.quark.cn/s/bulkquark1\n坏行没有链接',

@@ -101,13 +101,13 @@ test('ensureShare fast path: synced resource needs no Feishu call, idempotent', 
     assert.equal(feishuCalls, 0, 'no Feishu round-trip for synced resource');
     assert.equal(a.url, 'https://nex.example.com/r/VES-00001');
     assert.deepEqual(Object.keys(a.channels).sort(),
-      ['X', '微信', '小红书', '闲鱼'].sort());
+      ['X', '微信', '小红书', '闲鱼', '抖音'].sort());
     const b = await ensureShare(env, 'https://nex.example.com',
       { record_id: 'rec_1', code: 'VES-00001' });
     assert.deepEqual(b.channels, a.channels, 'channel aliases stable');
     assert.equal(b.url, a.url);
     const n = db.prepare('SELECT COUNT(*) n FROM resource_aliases').get().n;
-    assert.equal(n, 5, 'generic + 4 channels, no duplicates');
+    assert.equal(n, 6, 'generic + 5 channels, no duplicates');
   } finally { globalThis.fetch = realFetch; }
 });
 

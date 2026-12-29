@@ -84,6 +84,8 @@
             <option value="updated">最近更新</option>
             <option value="name">名称排序</option>
             <option value="resourceId">编号排序</option>
+            <option value="opens">按打开次数排序</option>
+            <option value="views">按访问次数排序</option>
           </select>
           <span id="resultCount" class="muted small-text"></span>
         </div>
@@ -93,7 +95,7 @@
       <div id="emptyState" class="empty hidden"><div>⌕</div><h3>没有找到资源</h3><p>试试其他关键词、分类或状态筛选。</p></div>
       <section id="resourceGrid" class="resource-grid"></section>
       <section id="resourceTableWrap" class="table-wrap hidden">
-        <table><thead><tr><th>资源</th><th>分类</th><th>网盘</th><th>发布状态</th><th>更新时间</th><th>操作</th></tr></thead><tbody id="resourceTable"></tbody></table>
+        <table><thead><tr><th>资源</th><th>分类</th><th>短链接</th><th>访问/打开</th><th>网盘</th><th>发布状态</th><th>更新时间</th><th>操作</th></tr></thead><tbody id="resourceTable"></tbody></table>
       </section>
       <div class="load-more-wrap"><button id="loadMoreBtn" class="btn ghost hidden" type="button">加载更多</button></div>
      </section>
@@ -124,8 +126,9 @@
         <label class="wide"><span class="field-label">资源名称 <em class="req" aria-hidden="true">*</em></span><input id="fieldName" required maxlength="200" placeholder="输入资源名称"></label>
         <label class="wide">标签（多选，逗号分隔）<input id="fieldTags" list="tagOptions" maxlength="500" placeholder="例如：AI绘画, 提示词, 教程"><datalist id="tagOptions"></datalist></label>
         <label class="wide">资源简介<textarea id="fieldDescription" maxlength="3000" rows="3" placeholder="简单介绍资源内容"></textarea></label>
-        <label class="wide">夸克网盘链接（超链接）<input id="fieldQuarkUrl" type="url" placeholder="https://pan.quark.cn/..."></label>
-        <label class="wide">百度网盘链接（超链接）<input id="fieldBaiduUrl" type="url" placeholder="https://pan.baidu.com/..."></label>
+        <p class="wide form-note hidden" id="editorShortLink"></p>
+        <label class="wide">夸克网盘链接（超链接）<input id="fieldQuarkUrl" type="url" placeholder="https://pan.quark.cn/..."><small class="field-hint">链接失效时在这里换新链接，保存后短链接不变，访客打开原来的短链就能拿到新链接。</small></label>
+        <label class="wide">百度网盘链接（超链接）<input id="fieldBaiduUrl" type="url" placeholder="https://pan.baidu.com/..."><small class="field-hint">链接失效时在这里换新链接，保存后短链接不变，访客打开原来的短链就能拿到新链接。</small></label>
         <label class="wide">网盘链接状态<input id="fieldLinkStatus" maxlength="200" placeholder="例如：夸克正常，百度待检查"></label>
         <label class="wide">封面图片<input id="fieldCoverFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
         <div class="wide cover-preview-wrap hidden" id="coverPreviewWrap"><img id="coverPreview" alt="封面预览"><span id="coverPreviewHint" class="muted tiny"></span></div>

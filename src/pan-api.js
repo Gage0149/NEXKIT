@@ -8,7 +8,7 @@ import {
   getLinks, getAliases, updateResource, softDelete, rotateAlias, settings,
 } from './data.js';
 
-export const PAN_CHANNELS = ['闲鱼', '小红书', 'X', '微信', 'Telegram'];
+export const PAN_CHANNELS = ['闲鱼', '小红书', '抖音', 'X', '微信', 'Telegram'];
 const short = (origin, a) => origin + '/r/' + a;
 
 async function stats(env, days) {
@@ -143,28 +143,64 @@ async function analytics(env, url) {
   }
   const dates = Array.from({ length: days }, (_, i) =>
     new Date(Date.now() + 28800000 - (days - 1 - i) * 86400000).toISOString().slice(0, 10));
-  const [top, channels, devices] = await Promise.all([
-    query(env, `SELECT r.title, COUNT(*) pv, SUM(v.kind='open') opened
-      FROM events_v3 v LEFT JOIN resources r ON r.id=v.resource_id
-      WHERE date(v.created,'+8 hours')>=? AND v.kind IN ('view','open')
-      GROUP BY v.resource_id ORDER BY pv DESC LIMIT 10`, since),
+  const rankSql = (where) => `SELECT v.resource_id id,r.title,r.code,
+      SUM(v.kind='view') pv,SUM(v.kind='open') opened,
+      SUM(v.kind='open' AND v.platform='quark') quark_opened,
+      SUM(v.kind='open' AND v.platform='baidu') baidu_opened,
+      SUM(v.kind='copy') copied,
+      MAX(CASE WHEN v.kind='open' THEN datetime(v.created,'+8 hours') END) last_open_at,
+      MAX(CASE WHEN v.kind='view' THEN datetime(v.created,'+8 hours') END) last_view_at
+    FROM events_v3 v LEFT JOIN resources r ON r.id=v.resource_id
+    WHERE date(v.created,'+8 hours')>=? AND ${where}
+    GROUP BY v.resource_id ORDER BY opened DESC,pv DESC LIMIT ?`;
+  const [top, channels, devices, visitors, panOpens, douyinTop, douyinDetected] =
+    await Promise.all([
+    query(env, rankSql(`v.kind IN ('view','open')`), since, 10),
     query(env, `SELECT COALESCE(NULLIF(channel,''),'通用/未知') name,
       SUM(kind='view') pv,SUM(kind='open') opened FROM events_v3
       WHERE date(created,'+8 hours')>=? GROUP BY name ORDER BY pv DESC`, since),
-    query(env, `SELECT device name,SUM(kind='view') pv FROM events_v3
-      WHERE date(created,'+8 hours')>=? GROUP BY device ORDER BY pv DESC`, since),
+    query(env, `SELECT device name,SUM(kind='view') pv,SUM(kind='open') opened
+      FROM events_v3 WHERE date(created,'+8 hours')>=?
+      GROUP BY device ORDER BY pv DESC`, since),
+    first(env, `SELECT COUNT(DISTINCT visitor) n FROM events_v3
+      WHERE date(created,'+8 hours')>=? AND kind='view' AND visitor<>''`, since),
+    query(env, `SELECT platform name,COUNT(*) n FROM events_v3
+      WHERE date(created,'+8 hours')>=? AND kind='open'
+      GROUP BY platform ORDER BY n DESC`, since),
+    // 渠道链接归因：用抖音渠道短链打开的资源
+    query(env, rankSql(`v.channel='抖音'`), since, 20),
+    // 识别来源归因：通用链接在抖音 App 内打开（UA 识别，非渠道链接）
+    query(env, rankSql(`v.source='抖音App' AND COALESCE(v.channel,'')<>'抖音'`), since, 10),
   ]);
+  const rankRow = (r) => ({
+    id: r.id, name: r.title || '旧版资源', code: r.code || '',
+    pv: r.pv || 0, opened: r.opened || 0,
+    quarkOpened: r.quark_opened || 0, baiduOpened: r.baidu_opened || 0,
+    copied: r.copied || 0,
+    lastOpenAt: r.last_open_at || '', lastViewAt: r.last_view_at || '',
+  });
+  // Always list every known channel (0 when unused) so the chart is stable.
+  const chMap = new Map(channels.map((r) => [r.name, r]));
+  const channelRows = ['通用/未知', ...PAN_CHANNELS,
+    ...channels.map((r) => r.name).filter(
+      (n) => n !== '通用/未知' && !PAN_CHANNELS.includes(n))]
+    .map((name) => ({ name, pv: chMap.get(name)?.pv || 0,
+      opened: chMap.get(name)?.opened || 0 }));
   return {
-    days, counts,
+    days, counts: { ...counts, visitors: visitors?.n || 0 },
     trend: dates.map((d) => ({
       day: d, view: byDay.get(d + ':view') || 0, open: byDay.get(d + ':open') || 0,
     })),
-    top: top.map((r) => ({ name: r.title || '旧版资源', pv: r.pv || 0, opened: r.opened || 0 })),
-    channels: channels.map((r) => ({ name: r.name, pv: r.pv || 0, opened: r.opened || 0 })),
-    devices: devices.map((r) => ({ name: r.name || '未知', pv: r.pv || 0 })),
+    top: top.map(rankRow),
+    channels: channelRows,
+    devices: devices.map((r) => ({ name: r.name || '未知', pv: r.pv || 0, opened: r.opened || 0 })),
+    panOpens: panOpens.map((r) => ({
+      name: r.name === 'quark' ? '夸克' : r.name === 'baidu' ? '百度' : (r.name || '其他'),
+      n: r.n || 0 })),
+    douyinTop: douyinTop.map(rankRow),
+    douyinDetected: douyinDetected.map(rankRow),
   };
 }
-
 async function createShare(env, origin, body) {
   const cover = String(body.cover || '').trim();
   if (cover && !safeURL(cover)) throw Error('封面图片必须是 HTTPS 地址');
@@ -194,7 +230,9 @@ async function bulkImport(env, origin, body) {
       const title = cols[0];
       if (!title || title.includes('http')) throw Error('请把资源名称放在第一列');
       const z = await create(env, cols.slice(1).join(' '), title);
+      const dy = await alias(env, z.id, '抖音');
       rows.push({ title, url: short(origin, z.alias),
+        douyinUrl: short(origin, dy),
         result: z.existing ? '已存在，复用短链' : '成功' });
     } catch (error) {
       rows.push({ title: `第 ${i + 1} 行：${line}`, url: '',
