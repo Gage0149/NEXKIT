@@ -395,6 +395,30 @@ async function resourceAction(env, origin, id, body) {
   throw Error('不支持此操作');
 }
 
+/**
+ * v2.6 stats reset: wipe ALL visit/open/copy history (events_v3 +
+ * legacy events) so counting starts fresh. Resources, short links,
+ * aliases and settings are untouched. Auth + origin checks happen in
+ * api.js before panApi is reached. Returns deleted row counts.
+ * Missing stats tables (partial fresh install) count as 0, not error.
+ */
+async function resetStats(env) {
+  let deleted = 0;
+  const detail = {};
+  for (const table of ['events_v3', 'events']) {
+    try {
+      const row = await first(env, `SELECT COUNT(*) n FROM ${table}`);
+      detail[table] = row?.n || 0;
+      await run(env, `DELETE FROM ${table}`);
+      deleted += detail[table];
+    } catch {
+      detail[table] = 0; // table absent: nothing to clear
+    }
+  }
+  return { ok: true, deleted, detail,
+    message: `统计已清零，共删除 ${deleted} 条历史记录，从现在开始重新计数` };
+}
+
 export async function panApi(req, env, url, readJson) {
   const path = url.pathname.replace(/^\/api\/pan\/?/, '');
   const method = req.method;
@@ -405,6 +429,8 @@ export async function panApi(req, env, url, readJson) {
       return json(await resourceList(env, url.origin, url));
     if (path === 'analytics' && method === 'GET')
       return json(await analytics(env, url));
+    if (path === 'stats/reset' && method === 'POST')
+      return json(await resetStats(env));
     if (path === 'settings' && method === 'GET') {
       const s = await settings(env);
       return json({

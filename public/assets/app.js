@@ -1624,7 +1624,7 @@ async function panAnalytics(body, days = 7) {
   body.innerHTML = `
     <div class="pan-period">${[[1, "今天"], [7, "近 7 天"], [30, "近 30 天"]].map(([n, label]) =>
       `<button type="button" class="btn ghost ${n === d.days ? "pan-on" : ""}" data-pan-days="${n}">${label}</button>`).join("")}
-      <span class="muted">按北京时间统计；打开率 = 打开网盘次数 ÷ 访问次数</span></div>
+      <span class="muted">按北京时间统计；打开率 = 打开网盘次数 ÷ 访问次数；管理员登录状态下打开分享页不计入统计（无痕窗口/未登录浏览器打开会计数）</span></div>
     ${metricCards(d.counts)}
     <div class="pan-card"><h2>访问趋势</h2>${trendChart(d.trend)}</div>
     ${douyinPanel(d)}
@@ -1635,7 +1635,28 @@ async function panAnalytics(body, days = 7) {
         ${hBars(d.top, { clickable: true })}</div>
       <div class="pan-card"><h2>网盘打开分布</h2>${simpleBars(d.panOpens)}</div>
       <div class="pan-card"><h2>访客设备 / 打开环境</h2>${simpleBars(d.devices)}</div>
+    </div>
+    <div class="pan-card pan-danger"><h2>清零全部统计</h2>
+      <p class="muted">删除全部历史访问 / 打开 / 复制记录，统计从现在开始重新计数。
+        资源、短链接、渠道链接都不受影响。此操作不可恢复。</p>
+      <button type="button" class="btn pan-btn-danger" id="statsResetBtn">清零全部统计</button>
     </div>`;
+  const resetBtn = body.querySelector("#statsResetBtn");
+  if (resetBtn) resetBtn.onclick = async () => {
+    if (!confirm("确定清零全部统计吗？\n将删除全部历史访问 / 打开 / 复制记录，从现在开始重新计数。\n资源和短链接不受影响，但统计记录删除后不可恢复。")) return;
+    const typed = prompt("再次确认：请输入「清零」两个字，然后点确定。");
+    if (typed === null) return;
+    if (typed.trim() !== "清零") { toast("输入不正确，已取消清零"); return; }
+    resetBtn.disabled = true;
+    try {
+      const r = await api("pan/stats/reset", { method: "POST", body: "{}" });
+      toast(r.message || "统计已清零，从现在开始重新计数", 6000);
+      await panAnalytics(body, d.days);
+    } catch (e) {
+      resetBtn.disabled = false;
+      toast(e.message, 8000);
+    }
+  };
   body.querySelectorAll("[data-pan-days]").forEach((b) => {
     b.onclick = () => panAnalytics(body, Number(b.dataset.panDays)).catch((e) => toast(e.message));
   });

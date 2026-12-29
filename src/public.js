@@ -23,13 +23,17 @@ async function resolveRoute(e,u){
  * Share page. v2.1: NO page cache (Carter asked to remove 资源缓存) —
  * every request renders fresh from D1, so title/link/settings edits
  * show immediately. View counting is server-side on the GET itself,
- * exactly once per page view; record() filters bots, preview never
- * counts. The legacy ?action=view beacon endpoint stays only so a
+ * exactly once per page view; record() filters bots. v2.6: any
+ * request carrying a valid admin session NEVER counts (view / open /
+ * copy / group / promo), with or without ?preview=1 — Carter testing
+ * his own links while logged in must not inflate stats. The preview
+ * marker alone (no session) does not suppress counting, so visitors
+ * can't dodge stats by adding ?preview=1. The legacy ?action=view
+ * beacon endpoint stays only so a
  * browser-cached v2.0 page still counts its view once.
  */
 export async function landing(req,e,ctx,u){
  const action=u.searchParams.get('action')||'',p=u.searchParams.get('p')||'';
- const previewParam=u.searchParams.get('preview')==='1';
  const [s,route]=await Promise.all([settings(e),resolveRoute(e,u)]);
  if(!route)return dead(s,false);
  const channel=route.channel||'';
@@ -38,7 +42,9 @@ export async function landing(req,e,ctx,u){
  const visible=linksAll.filter(l=>providers[l.platform]);
  const log=(kind,platform='')=>ctx.waitUntil(record(req,e,res.id,platform,kind,channel).catch(console.error));
  const link=visible.find(l=>l.platform===p);
- const preview=previewParam&&await authorized(req,e);
+ // Admin session = not counted, period. previewParam is kept for
+ // the copy-beacon suffix below; it never suppresses on its own.
+ const preview=await authorized(req,e);
  if(req.method==='POST'){
   if(req.headers.get('Origin')!==u.origin)return json({error:'操作不可用'},403);
   if(action==='view'){
