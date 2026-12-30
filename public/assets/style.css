@@ -66,7 +66,7 @@ button.chip-btn:hover{background:var(--accent-soft);color:var(--blue)}
 .brand-logo{width:36px;height:36px;border-radius:10px;display:block}
 .menu-nav{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
 .menu-actions{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-left:auto}
-.menubar .nav-item{width:auto;white-space:nowrap;padding:8px 12px;margin:0}
+.menubar .nav-item{text-decoration:none;width:auto;white-space:nowrap;padding:8px 12px;margin:0}
 .menubar .connection{padding:8px 6px}
 .menubar form{margin:0}
 .category-bar{display:flex;align-items:center;gap:10px;background:var(--surface);border-bottom:1px solid var(--line);padding:9px clamp(14px,3vw,34px)}

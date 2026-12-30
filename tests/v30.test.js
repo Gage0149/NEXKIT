@@ -45,11 +45,11 @@ test('v30: share/login premium, red lines intact', () => {
   assert.match(pub, /diskGrid\{[^}]*gap:16px/);
   assert.doesNotMatch(pub, /第三方分享服务|非网盘官方/);
   assert.match(login, /prefers-color-scheme:dark/);
-  assert.match(login, /logo\.png\?v=3\.0\.0/);
+  assert.match(login, /logo\.png\?v=3\.1\.0/);
 });
 
 test('v30: no external assets, version bumped', () => {
   assert.doesNotMatch(css, /@import|url\(https?:/);
-  assert.match(index, /app\.js\?v=3\.0\.0/);
-  assert.match(read('package.json'), /"version": "3\.0\.0"/);
+  assert.match(index, /app\.js\?v=3\.1\.0/);
+  assert.match(read('package.json'), /"version": "3\.1\.0"/);
 });

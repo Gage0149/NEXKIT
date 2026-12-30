@@ -214,7 +214,7 @@ test('diagnostics returns counts/booleans only, always JSON', async () => {
     assert.ok(!text.includes('test-password'), 'no password values');
     const d = JSON.parse(text);
     assert.equal(d.ok, true);
-    assert.equal(d.version, '3.0.0');
+    assert.equal(d.version, '3.1.0');
     assert.equal(d.env.FEISHU_APP_ID, true);
     assert.equal(d.env.FEISHU_TABLE_ID, true);
     assert.equal(d.archiveField, 'NEXKIT状态');

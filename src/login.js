@@ -121,7 +121,7 @@ body{--ink:#16203a;--mut:#7c879e;--card:#ffffffb8;--line:#ffffffa6;--input:#ffff
 <div class="login">
   <main>
     <div class="brand">
-      <img class="mark" src="/assets/logo.png?v=3.0.0" alt="NEXKIT logo" width="76" height="76">
+      <img class="mark" src="/assets/logo.png?v=3.1.0" alt="NEXKIT logo" width="76" height="76">
 
       <h1>NEXKIT Pan</h1>
       <p>资源分享与管理平台</p>
@@ -247,8 +247,8 @@ window.addEventListener('pageshow', () => {
       <meta name="viewport"
         content="width=device-width,initial-scale=1">
       <meta name="robots" content="noindex,nofollow">
-      <link rel="icon" href="/assets/favicon.png?v=3.0.0" type="image/png">
-      <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=3.0.0">
+      <link rel="icon" href="/assets/favicon.png?v=3.1.0" type="image/png">
+      <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=3.1.0">
       <title>管理员登录 · NEXKIT Pan</title>
     </head>
     <body>${body}</body>
@@ -291,6 +291,15 @@ export function clearSessionCookie() {
     + '=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0';
 }
 
+// Browsers/proxies sometimes strip the Origin header on form posts;
+// a missing Origin is not proof of cross-site forgery. Block only a
+// present-and-mismatched Origin, or explicit cross-site fetch metadata.
+export function crossSitePost(req, u) {
+  const origin = req.headers.get('Origin');
+  if (origin) return origin !== u.origin;
+  return req.headers.get('Sec-Fetch-Site') === 'cross-site';
+}
+
 export async function login(req, env, u) {
   u = u || new URL(req.url);
 
@@ -304,8 +313,8 @@ export async function login(req, env, u) {
     return page('请求无效', 405);
   }
 
-  if (req.headers.get('Origin') !== u.origin) {
-    return page('请刷新页面后重试', 403);
+  if (crossSitePost(req, u)) {
+    return page('请求来源校验失败，请刷新页面后重试', 403);
   }
 
   if (!adminPassword(env)) {
@@ -352,23 +361,26 @@ export async function login(req, env, u) {
 export async function logout(req, env, u) {
   u = u || new URL(req.url);
 
-  if (
-    req.method !== 'POST' ||
-    req.headers.get('Origin') !== u.origin
-  ) {
-    return new Response('Forbidden', {
-      status: 403,
-      headers
-    });
+  // GET/HEAD navigation (typed URL, link, bookmark) always logs out:
+  // clearing your own session is idempotent and safe, and GET requests
+  // carry no Origin header, so the old POST+Origin-only check showed a
+  // bare "Forbidden" page. POST keeps the cross-site check.
+  if (req.method === 'POST' && crossSitePost(req, u)) {
+    return html(
+      '<main><h1>退出登录被拦截</h1>' +
+      '<p>请求来源校验失败。如果这是你本人操作，请返回后台重新点击退出登录。</p>' +
+      '<a class="btn" href="/admin">返回管理后台</a>' +
+      '<a class="btn secondary" href="/admin/login">去登录页</a></main>',
+      403
+    );
+  }
+  if (!['GET', 'HEAD', 'POST'].includes(req.method)) {
+    return html(
+      '<main><h1>请求无效</h1><p>这个地址只支持打开或提交退出登录。</p>' +
+      '<a class="btn" href="/admin/login">去登录页</a></main>',
+      405
+    );
   }
 
-  return redirect(
-    '/admin/login',
-    cookieName
-      + '=; Path=/'
-      + '; HttpOnly'
-      + '; Secure'
-      + '; SameSite=Strict'
-      + '; Max-Age=0'
-  );
+  return redirect('/admin/login', clearSessionCookie());
 }
