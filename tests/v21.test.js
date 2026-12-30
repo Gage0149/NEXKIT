@@ -98,7 +98,7 @@ test('modal: title scrolls, only × fixed; backdrop/Esc/dirty intact', () => {
   assert.match(v21, /\.modal-close\{position:sticky;top:12px;float:right;z-index:20/,
     'close button sticky top-right');
   assert.match(v21, /\.modal-close\{[^}]*border-radius:50%/);
-  assert.match(v21, /\.modal-close\{[^}]*background:#fff/,
+  assert.match(v21, /\.modal-close\{[^}]*background:var\(--surface\)/,
     'solid background so content scrolls under it cleanly');
   assert.match(v21, /\.modal-head\{padding:2px 48px/,
     'head padded so title never hides under ×');

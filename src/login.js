@@ -84,209 +84,44 @@ export async function sessionAuthorized(req, env) {
 function page(error = '', status = 200) {
   const body = `
 <style>
-* {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  min-height: 100vh;
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background:
-    radial-gradient(
-      ellipse at top left,
-      #dce8ff,
-      transparent 55%
-    ),
-    radial-gradient(
-      ellipse at bottom right,
-      #e5ebff,
-      transparent 50%
-    ),
-    #f4f7fc;
-  font-family: system-ui, -apple-system,
-    "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: #172033;
-}
-
-.login {
-  width: 100%;
-  max-width: 420px;
-}
-
-.login main {
-  width: 100%;
-  margin: 0;
-  padding: 38px 32px;
-  text-align: left;
-  background: #fff;
-  border: 1px solid #e6ebf3;
-  border-radius: 28px;
-  box-shadow: 0 24px 80px rgba(38,65,120,.10);
-}
-
-.brand {
-  text-align: center;
-  margin-bottom: 32px;
-}
-
-.brand h1 {
-  font-size: 28px;
-  font-weight: 750;
-  letter-spacing: -.8px;
-  margin: 18px 0 8px;
-}
-
-.brand p {
-  margin: 0;
-  color: #8791a4;
-  font-size: 14px;
-}
-
-.mark {
-  display: block;
-  width: 76px;
-  height: 76px;
-  margin: auto;
-  border-radius: 20px;
-  box-shadow: 0 10px 24px rgba(48,93,235,.28);
-}
-
-.field {
-  display: block;
-  font-size: 13px;
-  font-weight: 600;
-  color: #344054;
-  margin: 20px 0 9px;
-}
-
-.login input:not([type=checkbox]) {
-  width: 100%;
-  margin: 0;
-  min-height: 52px;
-  padding: 15px;
-  border: 1px solid #dce3ed;
-  border-radius: 12px;
-  background: #f9fafc;
-  color: #172033;
-  font: inherit;
-  font-size: 16px;
-  transition: .2s;
-}
-
-.login input:not([type=checkbox]):focus {
-  outline: none;
-  border-color: #4876ff;
-  background: #fff;
-  box-shadow: 0 0 0 4px #305deb12;
-}
-
-.login input::placeholder {
-  color: #a4adbc;
-  font-size: 14px;
-}
-
-.pw {
-  position: relative;
-}
-
-.pw input {
-  padding-right: 65px !important;
-}
-
-.pw button {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: auto;
-  margin: 0;
-  padding: 9px;
-  border: 0;
-  background: transparent;
-  color: #64748b;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.remember {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: #667085;
-  margin: 22px 0;
-  cursor: pointer;
-}
-
-.remember input {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: #305deb;
-}
-
-.submit {
-  width: 100%;
-  min-height: 52px;
-  margin: 0;
-  padding: 14px;
-  border: 0;
-  border-radius: 13px;
-  background: #305deb;
-  color: white;
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: 0 6px 18px #305deb25;
-  transition: .2s;
-}
-
-.submit:hover {
-  background: #244ed5;
-}
-
-.submit:disabled {
-  opacity: .65;
-  cursor: wait;
-}
-
-.error {
-  padding: 12px 14px;
-  background: #fff1f0;
-  color: #b42318;
-  border: 1px solid #ffd9d5;
-  border-radius: 10px;
-  font-size: 13px;
-  margin-bottom: 18px;
-}
-
-.foot {
-  text-align: center;
-  font-size: 12px;
-  color: #98a2b3;
-  margin-top: 24px;
-}
-
-@media (max-width: 480px) {
-  body {
-    padding: 18px;
-  }
-
-  .login main {
-    padding: 30px 24px;
-    border-radius: 22px;
-  }
-}
+*{box-sizing:border-box}
+body{--ink:#16203a;--mut:#7c879e;--card:#ffffffb8;--line:#ffffffa6;--input:#ffffff99;--input-line:#637dbe38;color-scheme:light dark;margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px;background:radial-gradient(640px 440px at 10% 0,#548cff59,transparent 60%),radial-gradient(580px 420px at 95% 0,#8b5cf64c,transparent 60%),radial-gradient(520px 460px at 50% 115%,#38bdf838,transparent 62%),linear-gradient(160deg,#eef3ff,#f3efff);font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:var(--ink)}
+@keyframes rise{from{opacity:0;transform:translateY(14px)} to{opacity:1;transform:none}}
+.login{width:100%;max-width:420px;animation:rise .55s cubic-bezier(.22,1,.36,1) both}
+.login main{width:100%;margin:0;padding:38px 32px;text-align:left;background:var(--card);-webkit-backdrop-filter:blur(22px) saturate(1.5);backdrop-filter:blur(22px) saturate(1.5);border:1px solid var(--line);border-radius:24px;box-shadow:0 12px 32px #26408c1a,0 32px 80px #3b3fb424,inset 0 1px 0 #ffffffb2}
+.brand{text-align:center;margin-bottom:32px}
+.brand h1{font-size:28px;font-weight:750;letter-spacing:-.02em;margin:18px 0 8px;background:linear-gradient(120deg,#3a6bff,#7c5cff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.brand p{margin:0;color:var(--mut);font-size:14px}
+.mark{display:block;width:76px;height:76px;margin:auto;border-radius:20px;box-shadow:0 12px 28px #305deb52}
+.field{display:block;font-size:13px;font-weight:600;color:var(--ink);margin:20px 0 9px}
+.login input:not([type=checkbox]){width:100%;margin:0;min-height:52px;padding:15px;border:1px solid var(--input-line);border-radius:14px;background:var(--input);color:var(--ink);font:inherit;font-size:16px;transition:.2s ease}
+.login input:not([type=checkbox]):hover{border-color:#6384ff73}
+.login input:not([type=checkbox]):focus{outline:none;border-color:#5b83ff;background:#ffffffeb;box-shadow:0 0 0 4px #5484ff2e}
+.login input::placeholder{color:#a4adbc;font-size:14px}
+.pw{position:relative}
+.pw input{padding-right:65px !important}
+.pw button{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:auto;margin:0;padding:9px;border:0;border-radius:9px;background:transparent;color:var(--mut);font-size:13px;cursor:pointer}
+.pw button:hover{color:#2f56d8}
+.pw button:focus-visible,.submit:focus-visible{outline:3px solid #608cff8c;outline-offset:2px}
+.remember{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mut);margin:22px 0;cursor:pointer}
+.remember input{width:16px;height:16px;margin:0;accent-color:#3a6bff}
+.submit{position:relative;overflow:hidden;width:100%;min-height:52px;margin:0;padding:14px;border:0;border-radius:14px;background:linear-gradient(135deg,#3a6bff,#6d5cff);color:white;font-size:15px;font-weight:650;cursor:pointer;box-shadow:0 8px 20px #405ceb52,inset 0 1px 0 #ffffff59;transition:.2s ease}
+.submit::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,#ffffff61 50%,transparent 70%);transform:translateX(-120%);transition:transform .6s ease;pointer-events:none}
+.submit:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 12px 28px #405ceb6b,inset 0 1px 0 #ffffff59}
+.submit:hover:not(:disabled)::after{transform:translateX(120%)}
+.submit:active:not(:disabled){transform:scale(.98)}
+.submit:disabled{opacity:.65;cursor:wait}
+.error{padding:12px 14px;background:#fff1f0d9;color:#b42318;border:1px solid #ffa09680;border-radius:12px;font-size:13px;margin-bottom:18px}
+.foot{text-align:center;font-size:12px;color:var(--mut);margin-top:24px}
+@media (max-width:480px){body{padding:18px} .login main{padding:30px 24px;border-radius:22px}}
+@media (prefers-color-scheme:dark){body{--ink:#eef2ff;--mut:#a7b2cc;--card:#161c30a8;--line:#ffffff24;--input:#ffffff0f;--input-line:#94aaff3d;background:radial-gradient(640px 440px at 10% 0,#406eff52,transparent 60%),radial-gradient(580px 420px at 95% 0,#7c5cf64c,transparent 60%),radial-gradient(520px 460px at 50% 115%,#2696dc2e,transparent 62%),linear-gradient(160deg,#0b1023,#171233)} .login main{box-shadow:0 1px 2px #0000004c,0 16px 40px #00000066,0 36px 90px #14185080,inset 0 1px 0 #ffffff1f} .login input:not([type=checkbox]):focus{background:#ffffff1a} .login input::placeholder{color:#7d8aa8} .pw button:hover{color:#b9ccff} .error{background:#ff5a5024;color:#ffa79d;border-color:#ff786e59}}
+@media (prefers-reduced-motion:reduce){.login{animation:none} .submit,.submit::after,.login input:not([type=checkbox]){transition:none} .submit:hover:not(:disabled),.submit:active:not(:disabled){transform:none} .submit::after{display:none}}
 </style>
 
 <div class="login">
   <main>
     <div class="brand">
-      <img class="mark" src="/assets/logo.png?v=2.7.0" alt="NEXKIT logo" width="76" height="76">
+      <img class="mark" src="/assets/logo.png?v=3.0.0" alt="NEXKIT logo" width="76" height="76">
 
       <h1>NEXKIT Pan</h1>
       <p>资源分享与管理平台</p>
@@ -412,8 +247,8 @@ window.addEventListener('pageshow', () => {
       <meta name="viewport"
         content="width=device-width,initial-scale=1">
       <meta name="robots" content="noindex,nofollow">
-      <link rel="icon" href="/assets/favicon.png?v=2.7.0" type="image/png">
-      <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=2.7.0">
+      <link rel="icon" href="/assets/favicon.png?v=3.0.0" type="image/png">
+      <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=3.0.0">
       <title>管理员登录 · NEXKIT Pan</title>
     </head>
     <body>${body}</body>

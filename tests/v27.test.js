@@ -23,7 +23,7 @@ test('v2.7 confirm modal markup + centered styling', () => {
   assert.match(index, /id="confirmCancel"/);
   assert.match(css, /dialog\.confirm-modal\{width:min\(420px/);
   assert.match(css, /\.confirm-modal\.is-danger \.confirm-icon/);
-  assert.match(css, /\.confirm-btn-danger\{background:#d64a5c/);
+  assert.match(css, /\.confirm-btn-danger\{background:var\(--red\)/);
   assert.match(css, /\.confirm-actions \.btn:disabled/);
 });
 

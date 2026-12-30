@@ -75,8 +75,8 @@ async function login(env) {
 
 test('v1.4 CSS: chips, menubar, 4-5 col grid, 4:3 covers, centered wide modals', () => {
   const css = read('public/assets/style.css');
-  assert.match(css, /#categoryNav \.nav-item\{[^}]*border:1\.5px solid #a9bde8/);
-  assert.match(css, /#categoryNav \.nav-item\.active\{[^}]*background:#3557d7/);
+  assert.match(css, /#categoryNav \.nav-item\{[^}]*border:1\.5px solid var\(--accent-border\)/);
+  assert.match(css, /#categoryNav \.nav-item\.active\{[^}]*background:var\(--blue\)/);
   assert.match(css, /\.menubar \.brand\{flex:none;min-width:max-content\}/);
   assert.match(css, /@media\(min-width:1200px\)\{\.resource-grid\{grid-template-columns:repeat\(4/);
   assert.match(css, /@media\(min-width:1600px\)\{\.resource-grid\{grid-template-columns:repeat\(5/);

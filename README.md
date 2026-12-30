@@ -1,4 +1,33 @@
-# NEXKIT 合并版 v2.7.0 · 一个 Worker、一个后台、一个页面
+# NEXKIT 合并版 v3.0.0 · 一个 Worker、一个后台、一个页面
+
+## v3.0.0 变更（大厂风高端重设计：从 v2.7 升级只覆盖代码，不用跑 SQL、不用改 Secret）
+
+借鉴 Carter 提供的开源仓库的设计模式，全部用原生 CSS/JS
+实现，不引入 React/ECharts 等大包（国内直连慢，体积优先）：
+magicui 的渐变按钮光泽与卡片辉光、radix 的焦点环与无障碍
+规范、motion 的弹簧动效与页签滑动指示器、react-dropzone
+的拖拽虚线框、echarts 风格的渐变面积平滑趋势图、anime.js
+式数字滚动、cmdk 的 Ctrl/Cmd+K 命令面板、react-toggle-
+dark-mode 的太阳/月亮动画开关。
+
+- **设计系统**：蓝紫渐变（配 NX logo）+ 墨蓝文字、圆角
+  10/14/18/24、三层柔和阴影、毛玻璃顶栏（backdrop blur）。
+  注意：浅色下顶栏由深藏青改为浅色玻璃。
+- **深色模式**：顶栏太阳/月亮开关，首次跟随系统，之后记住
+  选择；分享页与登录页跟随系统深浅色。
+- **命令面板**：Ctrl/Cmd+K 搜资源（标题/编号/短码）回车
+  打开详情，也可执行新增/同步/切页签等操作，↑↓ 选择。
+- **动效**：卡片悬停上浮+封面放大、弹窗弹簧入场、统计
+  数字滚动、骨架屏加载、趋势图渐变面积+描边入场；
+  系统开启「减少动态效果」时自动关闭动画。
+- **分享页/登录页**：渐变光晕背景 + 毛玻璃卡片，红线不变
+  （无展示图、无免责声明、双盘并排、提取码自动填充、
+  管理员不计统计）。
+- 升级覆盖：`public/index.html`、`public/assets/app.js`、
+  `public/assets/style.css`、`src/public.js`、`src/login.js`、
+  `src/api.js`、`src/common.js`、`package.json`、`README.md`
+  （tests/ 可选，含新增 v30.test.js）。包里没有
+  `wrangler.toml`，整包拖拽安全。
 
 ## v2.7.0 变更（确认弹窗居中美化：从 v2.6 升级只覆盖代码，不用跑 SQL、不用改 Secret）
 

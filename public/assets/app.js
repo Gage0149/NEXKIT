@@ -503,11 +503,11 @@ function countsRow(r) {
 }
 function renderStats() {
   const base = state.statsBase;
-  $("#statTotal").textContent = base.length.toLocaleString();
+  animateCountUp($("#statTotal"), base.length);
   $("#navTotal").textContent = base.length;
-  $("#statXianyuUnpub").textContent = base.filter((r) => !isPublished(r.xianyu)).length;
-  $("#statNoLink").textContent = base.filter((r) => !r.quark && !r.baidu).length;
-  $("#statIncomplete").textContent = base.filter(isIncomplete).length;
+  animateCountUp($("#statXianyuUnpub"), base.filter((r) => !isPublished(r.xianyu)).length);
+  animateCountUp($("#statNoLink"), base.filter((r) => !r.quark && !r.baidu).length);
+  animateCountUp($("#statIncomplete"), base.filter(isIncomplete).length);
 }
 function render() {
   renderStats();
@@ -1180,6 +1180,7 @@ function switchMainTab(tab, panTab = null, editId = "") {
   if (tab === "pan") renderPan();
   if (tab === "settings") renderSettings();
   if (tab === "usage") renderUsage();
+  moveTabIndicator();
 }
 function applyHashRoute() {
   const h = location.hash || "";
@@ -1214,8 +1215,13 @@ function metricCards(c) {
     ["复制链接次数", c.copy || 0],
     ...(c.visitors !== undefined ? [["独立访客", c.visitors || 0]] : []),
     ["加群点击", c.group || 0], ["推广点击", c.promo || 0]];
-  return `<div class="pan-metrics">${items.map(([k, v]) =>
-    `<div class="pan-metric"><span>${k}</span><strong>${esc(v)}</strong></div>`).join("")}</div>`;
+  return `<div class="pan-metrics">${items.map(([k, v]) => {
+    const pct = typeof v === "string" && v.endsWith("%");
+    const num = pct ? parseFloat(v) : v;
+    const attrs = typeof num === "number" && Number.isFinite(num)
+      ? ` data-countup="${num}"${pct ? ' data-countup-decimals="1" data-countup-suffix="%"' : ""}` : "";
+    return `<div class="pan-metric"><span>${k}</span><strong${attrs}>${esc(v)}</strong></div>`;
+  }).join("")}</div>`;
 }
 async function renderPan() {
   const panel = $("#panPanel");
@@ -1266,6 +1272,7 @@ async function panHome(body) {
           : `<p class="muted">群组和推广按钮已经配置。</p>`}
       </div>
     </div>`;
+  animateCountUps(body);
   body.querySelectorAll("[data-pan-go]").forEach((b) => {
     b.onclick = () => switchMainTab("pan", b.dataset.panGo);
   });
@@ -1602,13 +1609,31 @@ function panBulk(body) {
 /* ---------- 数据统计图表（纯 SVG/CSS，无外部库） ---------- */
 const CHART_COLORS = ["#3557d7", "#f59e0b", "#111827", "#22a06b", "#8b5cf6", "#06b6d4", "#ec4899", "#94a3b8"];
 function trendChart(trend) {
+  if (!trend || !trend.length) return `<p class="muted">暂无趋势数据</p>`;
   const W = 720, H = 240, L = 44, R = 14, T = 16, B = 30;
   const max = Math.max(1, ...trend.flatMap((x) => [x.view, x.open]));
   const step = trend.length > 1 ? (W - L - R) / (trend.length - 1) : 0;
   const X = (i) => trend.length > 1 ? L + i * step : (L + W - R) / 2;
   const Y = (v) => T + (H - T - B) * (1 - v / max);
-  const line = (key) => trend.map((x, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(x[key]).toFixed(1)}`).join(" ");
-  const area = `${line("view")} L${X(trend.length - 1).toFixed(1)},${H - B} L${X(0).toFixed(1)},${H - B} Z`;
+  const pts = (key) => trend.map((x, i) => [X(i), Y(x[key])]);
+  // Catmull-Rom -> cubic Bezier smooth curve; control-point Y clamped to the
+  // plot area so smoothing never invents values above max / below zero.
+  const smooth = (key) => {
+    const p = pts(key), f = (n) => n.toFixed(1);
+    if (p.length < 3) return p.map(([x, y], i) => `${i ? "L" : "M"}${f(x)},${f(y)}`).join(" ");
+    let d = `M${f(p[0][0])},${f(p[0][1])}`;
+    for (let i = 0; i < p.length - 1; i++) {
+      const p0 = p[i - 1] || p[i], p1 = p[i], p2 = p[i + 1], p3 = p[i + 2] || p2;
+      const cy = (v) => Math.min(H - B, Math.max(T, v));
+      d += ` C${f(p1[0] + (p2[0] - p0[0]) / 6)},${f(cy(p1[1] + (p2[1] - p0[1]) / 6))}` +
+           ` ${f(p2[0] - (p3[0] - p1[0]) / 6)},${f(cy(p2[1] - (p3[1] - p1[1]) / 6))}` +
+           ` ${f(p2[0])},${f(p2[1])}`;
+    }
+    return d;
+  };
+  const gid = "trendGrad" + (++trendChart._uid);
+  const area = trend.length > 1
+    ? `${smooth("view")} L${X(trend.length - 1).toFixed(1)},${H - B} L${X(0).toFixed(1)},${H - B} Z` : "";
   const grid = [0, .5, 1].map((f) => {
     const y = Y(max * f);
     return `<line x1="${L}" y1="${y}" x2="${W - R}" y2="${y}" class="chart-grid"/>
@@ -1617,21 +1642,29 @@ function trendChart(trend) {
   const every = Math.max(1, Math.ceil(trend.length / 7));
   const labels = trend.map((x, i) => i % every === 0 || i === trend.length - 1
     ? `<text x="${X(i)}" y="${H - 8}" text-anchor="middle" class="chart-axis">${esc(x.day.slice(5))}</text>` : "").join("");
-  const dots = trend.map((x, i) => `
-    <circle class="chart-dot" cx="${X(i)}" cy="${Y(x.view)}" r="9" fill="transparent"
-      data-tip="${esc(x.day)} 访问 ${x.view} · 打开 ${x.open}"/>
-    <circle cx="${X(i)}" cy="${Y(x.view)}" r="3" fill="#3557d7"/>
-    <circle cx="${X(i)}" cy="${Y(x.open)}" r="3" fill="#f59e0b"/>`).join("");
+  const dots = trend.map((x, i) => {
+    const last = i === trend.length - 1;
+    return `
+    <circle class="chart-dot" cx="${X(i)}" cy="${Y(x.view)}" r="12" fill="transparent"
+      data-tip="${esc(x.day)} 访问 ${x.view} · 打开 ${x.open}"><title>${esc(x.day)} 访问 ${x.view} · 打开 ${x.open}</title></circle>
+    <circle class="chart-point" cx="${X(i)}" cy="${Y(x.view)}" r="${last ? 4.5 : 3.5}" fill="#3557d7" stroke="#fff" stroke-width="1.5" pointer-events="none"/>
+    <circle class="chart-point" cx="${X(i)}" cy="${Y(x.open)}" r="${last ? 4.5 : 3.5}" fill="#f59e0b" stroke="#fff" stroke-width="1.5" pointer-events="none"/>`;
+  }).join("");
   return `<div class="chart-wrap">
     <div class="chart-legend"><span><i style="background:#3557d7"></i>访问</span>
       <span><i style="background:#f59e0b"></i>打开网盘</span>
       <span class="chart-tip" id="chartTip">点/悬停看每天数值</span></div>
     <svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="访问与打开趋势图">
-      ${grid}<path d="${area}" fill="#3557d7" opacity=".10"/>
-      <path d="${line("view")}" fill="none" stroke="#3557d7" stroke-width="2.5"/>
-      <path d="${line("open")}" fill="none" stroke="#f59e0b" stroke-width="2.5"/>
+      <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#3557d7" stop-opacity=".30"/>
+        <stop offset="100%" stop-color="#3557d7" stop-opacity="0"/>
+      </linearGradient></defs>
+      ${grid}${area ? `<path class="chart-area" d="${area}" fill="url(#${gid})"/>` : ""}
+      <path class="chart-line" pathLength="1" d="${smooth("view")}" fill="none" stroke="#3557d7" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path class="chart-line" pathLength="1" d="${smooth("open")}" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
       ${dots}${labels}</svg></div>`;
 }
+trendChart._uid = 0;
 function channelDonut(channels) {
   const total = channels.reduce((a, c) => a + (c.pv || 0), 0);
   const R = 62, C = 2 * Math.PI * R;
@@ -1725,6 +1758,8 @@ async function panAnalytics(body, days = 7) {
         资源、短链接、渠道链接都不受影响。此操作不可恢复。</p>
       <button type="button" class="btn pan-btn-danger" id="statsResetBtn">清零全部统计</button>
     </div>`;
+  animateCountUps(body);
+  animateChartLines(body);
   const resetBtn = body.querySelector("#statsResetBtn");
   if (resetBtn) resetBtn.onclick = async () => {
     if (!await confirmModal({ title: "清零全部统计", confirmText: "清零统计",
@@ -2073,8 +2108,217 @@ function setupDialogs() {
   form.addEventListener("input", () => { state.formDirty = true; });
   form.addEventListener("change", () => { state.formDirty = true; });
 }
+/* ---------- v3.0 premium: 主题 / 命令面板 / Tab 指示器 / 数字动画 ---------- */
+const prefersReducedMotion = () =>
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  const btn = $("#themeToggle");
+  if (btn) btn.setAttribute("aria-pressed", theme === "dark" ? "true" : "false");
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = theme === "dark" ? "#0b1120" : "#101827";
+}
+function toggleTheme() {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  applyTheme(next);
+  try { localStorage.setItem("nexkit-theme", next); } catch { /* 隐私模式忽略 */ }
+  moveTabIndicator();
+}
+/* KPI 数字滚动：首次从 0，之后从上次值滚到新值；同值不重播（筛选/搜索时不闪） */
+function animateCountUp(el, target, { decimals = 0, suffix = "" } = {}) {
+  if (!el || !Number.isFinite(target)) return;
+  el.dataset.countup = target;
+  const fmt = (v) => (decimals ? v.toFixed(decimals)
+    : Math.round(v).toLocaleString()) + suffix;
+  const from = el._cuVal ?? 0;
+  el._cuVal = target;
+  const token = (el._cuToken = (el._cuToken || 0) + 1);
+  if (prefersReducedMotion() || from === target) { el.textContent = fmt(target); return; }
+  const t0 = performance.now(), dur = 600;
+  const frame = (now) => {
+    if (el._cuToken !== token) return; // 已被更新的动画接管
+    const t = Math.min(1, (now - t0) / dur);
+    el.textContent = fmt(from + (target - from) * (1 - Math.pow(1 - t, 3)));
+    if (t < 1) requestAnimationFrame(frame);
+    else el.textContent = fmt(target); // 落点与真实值完全一致
+  };
+  requestAnimationFrame(frame);
+}
+function animateCountUps(scope) {
+  (scope || document).querySelectorAll("[data-countup]").forEach((el) =>
+    animateCountUp(el, parseFloat(el.dataset.countup), {
+      decimals: Number(el.dataset.countupDecimals || 0),
+      suffix: el.dataset.countupSuffix || "",
+    }));
+}
+/* 趋势线描边入场（pathLength=1 归一化）；JS 设置 dash，失败时线仍可见 */
+function animateChartLines(scope) {
+  if (prefersReducedMotion()) return;
+  (scope || document).querySelectorAll(".chart-line").forEach((path, i) => {
+    path.style.strokeDasharray = "1";
+    path.style.strokeDashoffset = "1";
+    path.getBoundingClientRect(); // 强制回流，让 transition 生效
+    path.style.transition = `stroke-dashoffset .9s ease ${i * 0.12}s`;
+    path.style.strokeDashoffset = "0";
+    path.addEventListener("transitionend", () => {
+      path.style.strokeDasharray = ""; path.style.strokeDashoffset = "";
+      path.style.transition = "";
+    }, { once: true });
+  });
+}
+/* 滑动 Tab 指示器：定位到 .menu-nav 内当前 active 项下方 */
+function moveTabIndicator() {
+  const nav = document.querySelector(".menu-nav");
+  const ind = nav && nav.querySelector(".tab-indicator");
+  const active = nav && nav.querySelector("[data-main-tab].active");
+  if (!ind || !active || !active.offsetWidth) return; // 隐藏/未布局时跳过
+  ind.style.width = active.offsetWidth + "px";
+  ind.style.transform = `translateX(${active.offsetLeft}px)`;
+}
+/* ---------- 命令面板（Ctrl/Cmd+K） ---------- */
+let cmdkItems = [], cmdkActive = 0;
+function fuzzyScore(query, text) {
+  const q = query.toLowerCase().replace(/\s+/g, "");
+  const t = String(text || "").toLowerCase();
+  if (!q) return 0;
+  const at = t.indexOf(q);
+  if (at >= 0) return 100 - at;
+  let ti = 0, gaps = 0, last = -1;
+  for (const ch of q) {
+    const found = t.indexOf(ch, ti);
+    if (found < 0) return -1;
+    if (last >= 0) gaps += found - last - 1;
+    last = found; ti = found + 1;
+  }
+  return Math.max(1, 60 - gaps);
+}
+function cmdkActions() {
+  const go = (tab) => () => switchMainTab(tab);
+  return [
+    { group: "操作", icon: "＋", title: "新增资源", sub: "创建一条新资源",
+      keywords: "add new create 新增 创建", run: () => $("#addBtn").click() },
+    { group: "操作", icon: "⇅", title: "同步飞书资源", sub: "把飞书资源同步到分享系统",
+      keywords: "sync feishu 同步 飞书", run: () => syncFeishu() },
+    { group: "操作", icon: "↻", title: "刷新列表", sub: "重新读取飞书资源",
+      keywords: "refresh reload 刷新 重新加载", run: () => $("#refreshBtn").click() },
+    { group: "操作", icon: "▦", title: "资源管理", sub: "切换到资源管理",
+      keywords: "resources 资源管理 首页", run: go("resources") },
+    { group: "操作", icon: "🔗", title: "分享与统计", sub: "切换到分享与统计",
+      keywords: "pan share stats 分享 统计 短链接", run: go("pan") },
+    { group: "操作", icon: "⚙", title: "分享设置", sub: "切换到分享设置",
+      keywords: "settings 分享设置 站点", run: go("settings") },
+    { group: "操作", icon: "▥", title: "免费额度", sub: "切换到免费额度",
+      keywords: "usage quota cloudflare 免费额度 用量", run: go("usage") },
+    { group: "操作", icon: "◐", title: "切换深色模式", sub: "深色 / 浅色外观",
+      keywords: "dark light theme 深色 浅色 主题 夜间", run: () => toggleTheme() },
+  ];
+}
+function cmdkResourceItems() {
+  const byId = new Map();
+  for (const r of [...state.statsBase, ...state.resources]) byId.set(r.id, r);
+  return [...byId.values()]
+    .sort((a, b) => (b.updatedMs || 0) - (a.updatedMs || 0))
+    .map((r) => ({
+      group: "资源", icon: "▦", title: r.name || "未命名资源",
+      sub: [r.resourceId, r.alias, r.category].filter(Boolean).join(" · ") || "资源",
+      keywords: [r.name, r.resourceId, r.alias, r.legacyAlias, r.category,
+        ...(r.tags || [])].join(" "),
+      run: () => { if (state.mainTab !== "resources") switchMainTab("resources"); openDetail(r); },
+    }));
+}
+function renderCmdk(query) {
+  const scored = (items) => items
+    .map((item) => ({ item, score: Math.max(
+      fuzzyScore(query, item.title) * 2, fuzzyScore(query, item.keywords)) }))
+    .filter((x) => x.score >= 0)
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.item);
+  cmdkItems = [...scored(cmdkResourceItems()).slice(0, 8), ...scored(cmdkActions())];
+  cmdkActive = 0;
+  const list = $("#cmdkList");
+  if (!cmdkItems.length) {
+    list.innerHTML = `<div class="cmdk-empty">没有找到匹配的资源或操作</div>`;
+    return;
+  }
+  let group = "";
+  list.innerHTML = cmdkItems.map((item, i) => {
+    const head = item.group !== group
+      ? `<div class="cmdk-group-label">${esc(item.group)}</div>` : "";
+    group = item.group;
+    return head + `<button type="button" class="cmdk-item${i === cmdkActive ? " active" : ""}"
+      role="option" aria-selected="${i === cmdkActive}" data-cmdk-idx="${i}">
+      <span class="cmdk-item-icon" aria-hidden="true">${esc(item.icon)}</span>
+      <span class="cmdk-item-title">${esc(item.title)}</span>
+      <span class="cmdk-item-sub">${esc(item.sub)}</span></button>`;
+  }).join("");
+}
+function setCmdkActive(i) {
+  if (!cmdkItems.length) return;
+  cmdkActive = (i + cmdkItems.length) % cmdkItems.length;
+  document.querySelectorAll(".cmdk-item").forEach((el) => {
+    const on = Number(el.dataset.cmdkIdx) === cmdkActive;
+    el.classList.toggle("active", on);
+    el.setAttribute("aria-selected", on ? "true" : "false");
+    if (on) el.scrollIntoView({ block: "nearest" });
+  });
+}
+function runCmdkItem(i) {
+  const item = cmdkItems[i];
+  if (!item) return;
+  $("#cmdkDialog").close();
+  // 等 close 事件解锁滚动后再执行，动作里打开的弹窗能重新上锁
+  setTimeout(() => item.run(), 0);
+}
+function openCmdk() {
+  const dlg = $("#cmdkDialog"), input = $("#cmdkInput");
+  input.value = "";
+  renderCmdk("");
+  openModal(dlg); // 复用现有滚动锁
+  input.focus();
+}
+function setupCmdk() {
+  const dlg = $("#cmdkDialog"), input = $("#cmdkInput"), list = $("#cmdkList");
+  if (!dlg || !input || !list) return;
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (dlg.open) dlg.close();
+      else if (!document.querySelector("dialog.modal[open]")) openCmdk();
+    }
+  });
+  input.addEventListener("input", () => renderCmdk(input.value.trim()));
+  dlg.addEventListener("keydown", (e) => {
+    if (e.isComposing) return; // 中文输入法选词的回车/方向键不触发命令
+    if (e.key === "ArrowDown") { e.preventDefault(); setCmdkActive(cmdkActive + 1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setCmdkActive(cmdkActive - 1); }
+    else if (e.key === "Enter") { e.preventDefault(); runCmdkItem(cmdkActive); }
+    // Esc 走 dialog 原生 cancel 关闭
+  });
+  list.addEventListener("mouseover", (e) => {
+    const el = e.target.closest(".cmdk-item");
+    if (el && Number(el.dataset.cmdkIdx) !== cmdkActive) setCmdkActive(Number(el.dataset.cmdkIdx));
+  });
+  list.addEventListener("click", (e) => {
+    const el = e.target.closest(".cmdk-item");
+    if (el) runCmdkItem(Number(el.dataset.cmdkIdx));
+  });
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener("close", unlockBodyScroll);
+}
+function setupPremium() {
+  applyTheme(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
+  const btn = $("#themeToggle");
+  if (btn) btn.onclick = toggleTheme;
+  setupCmdk();
+  moveTabIndicator();
+  window.addEventListener("resize", moveTabIndicator);
+  window.addEventListener("load", moveTabIndicator);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(moveTabIndicator);
+}
+
 setupDialogs();
 setupConfirmDialog();
+setupPremium();
 
 (async () => {
   try {
